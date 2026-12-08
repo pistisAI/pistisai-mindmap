@@ -1,0 +1,117 @@
+name: build
+
+# Pinned to the Flutter version the app is developed and verified with. Stable
+# moves fast — 3.50 deprecates package:flutter/material.dart and demands AGP
+# 9.1.1 — so an unpinned CI builds a different app than the one tested locally.
+# Bump this together with an app change, never on its own.
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      - run: flutter build web --release --base-href /mindmap/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pistisai-mindmap-web
+          path: build/web
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pistisai-mindmap-linux
+          path: build/linux/x64/release/bundle
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pistisai-mindmap-windows
+          path: build/windows/x64/runner/Release
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - run: cd build/macos/Build/Products/Release && zip -qry -y ../../../../../mindmap-macos.zip *.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pistisai-mindmap-macos
+          path: mindmap-macos.zip
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pistisai-mindmap-android
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      # unsigned simulator build: signing is a release-time concern, not a build concern
+      - run: flutter build ios --release --no-codesign
+      - run: cd build/ios/iphoneos && zip -qry ../../mindmap-ios.zip Runner.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pistisai-mindmap-ios
+          path: mindmap-ios.zip
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

@@ -1,0 +1,78 @@
+# Mindmap
+
+**A clear view of everything your assistant knows about you or your business — on your own
+machine.**
+
+Your agent ends up holding a lot: statements, mail, appointments, contracts, the
+half-finished things. Mindmap turns that into two screens you can actually read — a map of
+your situation, and a budget you can check line by line — and keeps the document behind every
+sentence one click away.
+
+It is part of PistisAI and runs locally. Nothing is uploaded, there is no account, and there
+is no telemetry.
+
+## The map
+
+Your situation as a page of cards: what is pressing right now, the people around you, what
+binds you legally, money, work, health, what the agent can actually see, where you go, what is
+open, and what is still unknown. Type in the filter to narrow it; click a card to read the
+whole section.
+
+![The map](docs/map.png)
+
+The record in these images is an invented business — a small repair workshop, its crew, its
+clients and its lease. No real person or business appears here.
+
+## Read the record behind a sentence
+
+Nothing on the map is a guess the app made on its own. Every line came from a document, and
+every document name is a link: open the section, click the link, and the text of that
+document is rendered inside the app. "Open original" takes you to the source itself.
+
+![A section, every entry](docs/section.png)
+
+![A document, inside the app](docs/source.png)
+
+## The budget
+
+The money side, from the statements the agent already holds: balance and the date it is true,
+what came in and went out, how much was kept, spending by category, income against spending
+month by month, who got paid, the largest expenses, then every transaction with a running
+balance. Filter by period, month or category, or search a description.
+
+![The budget](docs/budget.png)
+
+## Honest by design
+
+- **A view, never the register.** Mindmap draws what the records say; it never becomes the
+  place where the truth lives.
+- **No invented figures.** If a number is missing, the screen shows nothing rather than a
+  plausible guess.
+- **Stale is said out loud.** When a document is older than the thing it describes, the screen
+  says so instead of implying it is current.
+- **Yours only.** The files stay on your machine. The app reads them and draws them.
+
+## Trying it
+
+Mindmap is in development. There is no installer or download yet.
+
+- **Web:** served by your own machine next to the record it draws.
+- **Desktop:** Linux and Windows builds are produced by this repository's CI.
+
+Adding `?demo=1` to the address shows the invented record with a `demo data` chip beside the
+title — the same data as the images above — so you can look around without any records of your
+own. That is how these screenshots were taken.
+
+## Building from source
+
+```bash
+flutter pub get
+flutter run -d chrome
+```
+
+Technical detail — the data contract, code layout, demo mode and the screenshot script — is in
+[docs/DEVELOPING.md](docs/DEVELOPING.md).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
