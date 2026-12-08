@@ -1,0 +1,29 @@
+{
+ "fetched": "2026-08-31T09:00:00-04:00",
+ "items": {
+  "https://example.com/demo/operations-notes": {
+   "title": "Operations notes \u2014 sample",
+   "kind": "document",
+   "text": "# Operations notes\n\nWritten for the handover between the owner and the bench.\n\n## The week\n- Bench booked about a week ahead; counter diagnostics the same day.\n- Parts order placed Friday, arrives the following Thursday.\n- Two jobs on hold until that order lands.\n\n## The bench\n- Appliance bench: one full-time technician.\n- Small-machine bench: one part-time technician.\n- Anything outside the electrical licence is referred out.\n\n## Money\n- Invoices go out on the day the job is picked up.\n- Retainers are invoiced on the first of the month, 30-day terms.\n",
+   "error": null
+  },
+  "https://example.com/demo/supplier-list": {
+   "title": "Supplier list \u2014 sample",
+   "kind": "document",
+   "text": "# Suppliers\n\n## Parts\n- Northline Components \u2014 appliances, 5-day lead time, net 30.\n- Brant Small Parts \u2014 small machines, next day, prepaid.\n\n## Shop\n- City Hardware \u2014 fasteners and bench consumables.\n- Cleanline \u2014 solvents and safety supplies, delivers Tuesday.\n\n## Service\n- Fuel card: one account, both delivery runs.\n- Van lease: monthly, to 2028.\n",
+   "error": null
+  },
+  "https://example.com/demo/budget-review": {
+   "title": "Budget review \u2014 sample",
+   "kind": "document",
+   "text": "# Budget review\n\nA short review kept with the monthly books.\n\n## What moved\n- Two retainers now cover about three quarters of fixed costs.\n- Parts buying rose in October; supplier prices went up.\n\n## What to watch\n- Payroll is the largest single cost.\n- Winter heating has not been billed at the winter rate yet.\n- Invoice #2041 is 21 days old.\n",
+   "error": null
+  },
+  "https://example.com/demo/client-list": {
+   "title": "Client list \u2014 sample",
+   "kind": "document",
+   "text": "# Clients\n\n## Retainers\n- Property manager, north \u2014 monthly maintenance, renews in September.\n- Property manager, south \u2014 month to month, 30 days notice.\n\n## Counter\n- Households, walk-in, paid on pickup.\n\n## Prospect\n- A fourth property manager asked for a quote in November. No answer sent yet.\n",
+   "error": null
+  }
+ }
+}

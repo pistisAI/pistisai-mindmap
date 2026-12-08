@@ -1,0 +1,2034 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+
+import 'src/fetch.dart';
+import 'src/open.dart';
+import 'src/url.dart';
+
+// ── tokens ────────────────────────────────────────────────────────────────────
+// Lifted from pistisai-app (lib/brand/active_brand.g.dart + lib/config/theme_config.dart):
+// gold-on-dark brand, card surfaces, product type scale and radii.
+class T {
+  // brand
+  static const gold = Color(0xFFFFD700); // primaryArgb
+  static const goldWarm = Color(0xFFFFE44D); // secondaryArgb
+  static const goldDeep = Color(0xFFD4A017); // accentArgb
+
+  // surfaces
+  static const bg = Color(0xFF181A20); // backgroundArgb
+  static const card = Color(0xFF1E2230); // darkBackgroundCard
+  static const border = Color(0xFF2A2A3E); // darkBorderColor
+
+  // text
+  static const ink = Color(0xFFFFFFFF); // headings
+  static const body = Color(0xFFF5E6C8); // textArgb
+  static const muted = Color(0xFFB8A88A); // darkTextColorLight
+
+  // status (theme_config.dart)
+  static const pos = Color(0xFF4CAF50);
+  static const neg = Color(0xFFFF5252);
+  static const warn = Color(0xFFFFA726);
+  static const info = Color(0xFF2196F3);
+
+  // derived surfaces (not in the product file — hover/selection only)
+  static const surface = Color(0xFF262B3A);
+  static const faint = Color(0xFF8C7F63);
+  static const goldSoft = Color(0x33FFD700);
+  static const line = Color(0x332A2A3E);
+  static const line2 = Color(0x552A2A3E);
+
+  // radii / spacing (theme_config.dart)
+  static const rS = 8.0;
+  static const rM = 16.0;
+  static const rL = 24.0;
+}
+
+/// Product type scale: 32/28/24/20/18/16/14/12, height 1.2–1.5.
+TextStyle ts(
+  double size, {
+  int weight = 400,
+  Color color = T.body,
+  double height = 1.5,
+  double? track,
+  bool mono = false,
+}) =>
+    TextStyle(
+      fontSize: size,
+      fontWeight: FontWeight.values[(weight ~/ 100) - 1],
+      color: color,
+      height: height,
+      letterSpacing: track,
+      fontFamily: mono ? 'monospace' : null,
+      fontFamilyFallback: mono
+          ? const ['JetBrains Mono', 'DejaVu Sans Mono', 'monospace']
+          : const [
+              'Segoe UI',
+              'Roboto',
+              'Helvetica Neue',
+              'Arial',
+              'sans-serif',
+            ],
+    );
+
+void main() => runApp(const MindmapApp());
+
+class MindmapApp extends StatelessWidget {
+  const MindmapApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'PistisAI Mindmap',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: T.bg,
+        canvasColor: T.bg,
+        colorScheme: const ColorScheme.dark(
+          surface: T.card,
+          primary: T.gold,
+          secondary: T.goldWarm,
+          onSurface: T.body,
+          outline: T.border,
+        ),
+        cardTheme: CardThemeData(
+          color: T.card,
+          elevation: 8,
+          shadowColor: T.gold.withValues(alpha: 0.3),
+          margin: const EdgeInsets.all(8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(T.rM),
+            side: BorderSide(color: T.goldWarm.withValues(alpha: 0.5), width: 1.5),
+          ),
+        ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: T.gold,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(T.rS)),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: T.card,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(T.rS),
+            borderSide: BorderSide(color: T.goldWarm.withValues(alpha: 0.3)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(T.rS),
+            borderSide: BorderSide(color: T.goldWarm.withValues(alpha: 0.3)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(T.rS),
+            borderSide: const BorderSide(color: T.gold),
+          ),
+        ),
+        textSelectionTheme: TextSelectionThemeData(
+          cursorColor: T.gold,
+          selectionColor: T.gold.withValues(alpha: 0.25),
+          selectionHandleColor: T.gold,
+        ),
+      ),
+      home: const Shell(),
+    );
+  }
+}
+
+// ── model ────────────────────────────────────────────────────────────────────
+class Claim {
+  final String text;
+  final String source;
+  final int depth;
+  Claim(this.text, this.source, this.depth);
+}
+
+class SectionData {
+  final String n;
+  final String title;
+  final List<Claim> claims;
+  final List<Map<String, String>> sources;
+  SectionData(this.n, this.title, this.claims, this.sources);
+
+  String get label {
+    final parts = title.split('.');
+    return parts.length > 1 ? parts.skip(1).join('.').trim() : title;
+  }
+}
+
+class Tx {
+  final String d;
+  final String m;
+  final String desc;
+  final String sub;
+  final double amt;
+  final double bal;
+  final String cat;
+  Tx(this.d, this.m, this.desc, this.sub, this.amt, this.bal, this.cat);
+}
+
+class GraphData {
+  final String generated;
+  final String sourceSha;
+  final Map<String, dynamic> meta;
+  final List<SectionData> sections;
+  final List<Tx> tx;
+  final int claimCount;
+  bool isDemo = false;
+
+  GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount);
+
+  static String get _liveUrl => Uri.base.resolve('graph.json').toString();
+
+  /// `?demo=1` pins the invented record. Screenshots and the public demo then
+  /// never depend on a host's graph.json being absent or unreadable.
+  static bool get demoRequested => Uri.base.queryParameters['demo'] == '1';
+
+  static Future<GraphData> load() async {
+    var demo = demoRequested;
+    String? raw = demo ? null : await fetchText(_liveUrl);
+    if (raw == null || raw.length < 200) {
+      raw = await rootBundle.loadString('data/graph.sample.json');
+      demo = true;
+    }
+    final j = jsonDecode(raw) as Map<String, dynamic>;
+    final nodes = (j['nodes'] as List).cast<Map<String, dynamic>>();
+    final declared = (j['sections'] as List).cast<Map<String, dynamic>>();
+
+    final sections = <SectionData>[];
+    for (var i = 0; i < declared.length; i++) {
+      final sd = declared[i];
+      final sid = 's$i';
+      final claims = nodes
+          .where((n) => n['type'] == 'claim' && (n['id'] as String).startsWith('${sid}i'))
+          .map((n) => Claim(
+                (n['detail'] ?? n['label']).toString(),
+                (n['source'] ?? '').toString(),
+                (n['depth'] as num?)?.toInt() ?? 0,
+              ))
+          .toList();
+      final rawSources = (sd['sources'] as List? ?? const []);
+      sections.add(SectionData(
+        sd['n'].toString(),
+        sd['title'].toString(),
+        claims,
+        rawSources
+            .cast<Map<String, dynamic>>()
+            .map((s) => {'label': s['label'].toString(), 'url': s['url'].toString()})
+            .toList(),
+      ));
+    }
+
+    final b = j['budget'] as Map<String, dynamic>?;
+    final tx = <Tx>[];
+    if (b != null) {
+      for (final t in (b['tx'] as List).cast<Map<String, dynamic>>()) {
+        tx.add(Tx(
+          t['d'].toString(),
+          t['m'].toString(),
+          (t['desc'] ?? '').toString(),
+          (t['sub'] ?? '').toString(),
+          (t['amt'] as num).toDouble(),
+          (t['bal'] as num?)?.toDouble() ?? 0,
+          (t['cat'] ?? 'Other').toString(),
+        ));
+      }
+    }
+
+    return GraphData(
+      j['generated']?.toString() ?? '',
+      j['source_sha256']?.toString() ?? '',
+      (j['meta'] as Map?)?.cast<String, dynamic>() ?? const {},
+      sections,
+      tx,
+      nodes.where((n) => n['type'] == 'claim').length,
+    )..isDemo = demo;
+  }
+}
+
+String money(num v, {int dec = 2}) {
+  final neg = v < 0;
+  final s = v.abs().toStringAsFixed(dec);
+  final p = s.split('.');
+  final head = p[0];
+  final b = StringBuffer();
+  for (var i = 0; i < head.length; i++) {
+    if (i > 0 && (head.length - i) % 3 == 0) b.write(',');
+    b.write(head[i]);
+  }
+  final tail = p.length > 1 ? '.${p[1]}' : '';
+  return '${neg ? '-' : ''}\$$b$tail';
+}
+
+// ── shell ────────────────────────────────────────────────────────────────────
+class SourceDoc {
+  final String url;
+  final String title;
+  final String kind;
+  final String text;
+  final String? error;
+  SourceDoc({
+    required this.url,
+    required this.title,
+    required this.kind,
+    required this.text,
+    required this.error,
+  });
+
+  bool get ok => error == null && text.trim().isNotEmpty;
+
+  static Future<Map<String, SourceDoc>> load({bool demo = false}) async {
+    var raw = demo ? null : await fetchText(Uri.base.resolve('sources.json').toString());
+    if (raw == null || raw.length < 40) {
+      try {
+        raw = await rootBundle.loadString('data/sources.sample.json');
+      } catch (_) {
+        return {};
+      }
+    }
+    try {
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      final items = (j['items'] as Map?) ?? {};
+      final out = <String, SourceDoc>{};
+      items.forEach((k, v) {
+        final m = (v as Map).cast<String, dynamic>();
+        out['$k'] = SourceDoc(
+          url: '$k',
+          title: (m['title'] ?? '').toString(),
+          kind: (m['kind'] ?? '').toString(),
+          text: (m['text'] ?? '').toString(),
+          error: m['error']?.toString(),
+        );
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+}
+
+class Shell extends StatefulWidget {
+  const Shell({super.key});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  int _tab = 0;
+  int _homeTick = 0;
+  late Future<GraphData> _future;
+  Map<String, SourceDoc> _sources = {};
+  Timer? _poll;
+  String? _sig;
+  final bool _demo = GraphData.demoRequested;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = GraphData.load();
+    SourceDoc.load(demo: _demo).then((v) {
+      if (mounted) setState(() => _sources = v);
+    });
+    if (Uri.base.queryParameters['tab'] == 'budget') _tab = 1;
+    if (!_demo) _poll = Timer.periodic(const Duration(seconds: 30), (_) => _checkVersion());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _checkVersion() async {
+    final raw = await fetchText(Uri.base.resolve('app-version.json').toString());
+    if (raw == null) return;
+    try {
+      final v = jsonDecode(raw) as Map<String, dynamic>;
+      final sig = (v['views']?['map']?['data_sig'] ?? '').toString();
+      if (_sig == null) {
+        _sig = sig;
+      } else if (_sig != sig) {
+        _sig = sig;
+        setState(() => _future = GraphData.load());
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<GraphData>(
+      future: _future,
+      builder: (context, snap) {
+        if (!snap.hasData) {
+          return Scaffold(
+            body: Center(
+              child: snap.hasError
+                  ? Text('could not load graph.json', style: ts(13, color: T.neg))
+                  : const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 1.6, color: T.gold),
+                    ),
+            ),
+          );
+        }
+        final g = snap.data!;
+        return Scaffold(
+          body: Column(
+            children: [
+              TopBar(
+                tab: _tab,
+                onTab: (i) => setState(() => _tab = i),
+                onHome: () {
+                  setState(() {
+                    _tab = 0;
+                    _homeTick++;
+                  });
+                  setUrl('.');
+                },
+                title: (g.meta['title'] ?? 'Mindmap').toString(),
+                isDemo: g.isDemo,
+                generated: g.generated,
+                onReload: () => setState(() => _future = GraphData.load()),
+              ),
+              Expanded(
+                child: IndexedStack(
+                  index: _tab,
+                  children: [
+                    MapLens(key: ValueKey('map-$_homeTick'), data: g, sources: _sources),
+                    BudgetLens(tx: g.tx),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class TopBar extends StatelessWidget {
+  final int tab;
+  final void Function(int) onTab;
+  final VoidCallback onHome;
+  final String title;
+  final bool isDemo;
+  final String generated;
+  final VoidCallback onReload;
+
+  const TopBar({
+    super.key,
+    required this.tab,
+    required this.onTab,
+    required this.onHome,
+    required this.title,
+    this.isDemo = false,
+    required this.generated,
+    required this.onReload,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final built = generated.isEmpty
+        ? ''
+        : 'built ${generated.split('T').last.substring(0, 5)}';
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: const BoxDecoration(
+        color: T.card,
+        border: Border(bottom: BorderSide(color: T.line)),
+      ),
+      child: Row(
+        children: [
+          // the wordmark is the way home
+          InkWell(
+            onTap: onHome,
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+              child: Row(
+                children: [
+                  Container(
+                    width: 16,
+                    height: 16,
+                    decoration:
+                        BoxDecoration(color: T.gold, borderRadius: BorderRadius.circular(4)),
+                    child: const Center(
+                      child: SizedBox(
+                        width: 6,
+                        height: 6,
+                        child: DecoratedBox(
+                            decoration: BoxDecoration(color: T.ink, shape: BoxShape.circle)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text('Mindmap', style: ts(12.5, weight: 600, color: T.ink)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(width: 1, height: 14, color: T.line2),
+          const SizedBox(width: 10),
+          Text(title, style: ts(12.5, color: T.muted)),
+          if (isDemo) ...[
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                border: Border.all(color: T.goldWarm.withValues(alpha: 0.45)),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text('demo data', style: ts(9.5, color: T.gold)),
+            ),
+          ],
+          const Spacer(),
+          Segmented(labels: const ['Map', 'Budget'], index: tab, onChanged: onTab),
+          const Spacer(),
+          if (built.isNotEmpty) Text(built, style: ts(11.5, color: T.faint)),
+          const SizedBox(width: 8),
+          Builder(builder: (ctx) {
+            return InkWell(
+              onTap: onReload,
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  border: Border.all(color: T.line),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Icon(Icons.refresh_rounded, size: 15, color: T.muted),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}
+
+class Segmented extends StatelessWidget {
+  final List<String> labels;
+  final int index;
+  final void Function(int) onChanged;
+  const Segmented({super.key, required this.labels, required this.index, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: T.bg,
+        border: Border.all(color: T.line),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            GestureDetector(
+              onTap: () => onChanged(i),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: i == index ? T.surface : Colors.transparent,
+                  borderRadius: BorderRadius.circular(5),
+                  border: Border.all(color: i == index ? T.line2 : Colors.transparent),
+                ),
+                child: Text(labels[i],
+                    style: ts(12, weight: i == index ? 600 : 500,
+                        color: i == index ? T.ink : T.muted)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── map lens ────────────────────────────────────────────────────────────────
+class MapLens extends StatefulWidget {
+  final GraphData data;
+  final Map<String, SourceDoc> sources;
+  const MapLens({super.key, required this.data, this.sources = const {}});
+  @override
+  State<MapLens> createState() => _MapLensState();
+}
+
+class _MapLensState extends State<MapLens> {
+  String _q = '';
+  int _active = 0;
+  int? _page;
+  String? _sourceUrl;
+  final Map<int, GlobalKey> _keys = {};
+
+  @override
+  void initState() {
+    super.initState();
+    final want = int.tryParse(Uri.base.queryParameters['section'] ?? '');
+    if (want != null && want >= 0 && want < widget.data.sections.length) {
+      _page = want;
+      _active = want;
+    }
+    final src = Uri.base.queryParameters['source'];
+    if (src != null && src.isNotEmpty) _sourceUrl = src;
+  }
+
+  GlobalKey _keyFor(int i) => _keys.putIfAbsent(i, () => GlobalKey());
+
+  void _open(int i) {
+    setState(() {
+      _page = i;
+      _active = i;
+    });
+    setUrl('?section=$i');
+  }
+
+  void _back() {
+    setState(() {
+      _page = null;
+      _sourceUrl = null;
+    });
+    setUrl('.');
+  }
+
+  void _openSource(String url) {
+    setState(() => _sourceUrl = url);
+    setUrl('?section=${_page ?? 0}&source=${Uri.encodeComponent(url)}');
+  }
+
+  void _closeSource() {
+    setState(() => _sourceUrl = null);
+    setUrl(_page == null ? '.' : '?section=$_page');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _q.toLowerCase();
+    final page = _page;
+    final visible = <int>[
+      for (var i = 0; i < widget.data.sections.length; i++)
+        if (q.isEmpty ||
+            widget.data.sections[i].title.toLowerCase().contains(q) ||
+            widget.data.sections[i].claims.any((c) => c.text.toLowerCase().contains(q)))
+          i
+    ];
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: 220,
+          child: Sidebar(
+            data: widget.data,
+            onQ: (v) => setState(() => _q = v),
+            visible: visible,
+            active: _active,
+            onGo: _open,
+          ),
+        ),
+        Container(width: 1, color: T.line),
+        Expanded(
+          child: _sourceUrl != null
+              ? SourcePage(
+                  url: _sourceUrl!,
+                  doc: widget.sources[_sourceUrl!],
+                  onBack: _closeSource,
+                )
+              : page != null
+                  ? SectionPage(
+                      section: widget.data.sections[page],
+                      onBack: _back,
+                      onOpenSource: _openSource,
+                    )
+              : LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth > 1180
+                  ? 3
+                  : (constraints.maxWidth > 780 ? 2 : 1);
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 48),
+                children: [
+                  _Masonry(
+                    columns: cols,
+                    gap: 12,
+                    children: [
+                      for (final i in visible)
+                        SectionBlock(
+                          key: _keyFor(i),
+                          section: widget.data.sections[i],
+                          onFocus: () => setState(() => _active = i),
+                          onOpen: () => _open(i),
+                          onOpenSource: _openSource,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'A view over records, never the register. Every claim carries the line it came from.',
+                    style: ts(10.5, color: T.faint),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Balanced columns: each block goes to the currently shortest column, so a tall
+/// card does not leave a gap under it. No package, no fixed row heights.
+class _Masonry extends StatelessWidget {
+  final int columns;
+  final double gap;
+  final List<Widget> children;
+  const _Masonry({required this.columns, required this.gap, required this.children});
+
+  static double _weight(Widget w) {
+    if (w is! SectionBlock) return 1;
+    final sec = w.section;
+    var lines = 0.0;
+    for (final c in sec.claims) {
+      lines += 1 + (c.text.length / 74).ceil();
+    }
+    return 3.4 + lines + (sec.sources.isEmpty ? 0 : 1.6);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (columns <= 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final c in children) Padding(padding: EdgeInsets.only(bottom: gap), child: c),
+        ],
+      );
+    }
+    final cols = List.generate(columns, (_) => <Widget>[]);
+    final heights = List<double>.filled(columns, 0);
+    for (final child in children) {
+      var shortest = 0;
+      for (var i = 1; i < columns; i++) {
+        if (heights[i] < heights[shortest]) shortest = i;
+      }
+      cols[shortest].add(child);
+      heights[shortest] += _weight(child);
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < columns; i++) ...[
+          if (i > 0) SizedBox(width: gap),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final c in cols[i]) Padding(padding: EdgeInsets.only(bottom: gap), child: c),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class Sidebar extends StatelessWidget {
+  final GraphData data;
+  final void Function(String) onQ;
+  final List<int> visible;
+  final int active;
+  final void Function(int) onGo;
+
+  const Sidebar({
+    super.key,
+    required this.data,
+    required this.onQ,
+    required this.visible,
+    required this.active,
+    required this.onGo,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: T.card,
+      padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: TextField(
+              onChanged: onQ,
+              style: ts(12.5, color: T.ink),
+              cursorHeight: 14,
+              decoration: InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: T.bg,
+                hintText: 'Filter',
+                hintStyle: ts(12.5, color: T.faint),
+                prefixIcon: const Icon(Icons.search_rounded, size: 14, color: T.faint),
+                prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 0),
+                contentPadding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: const BorderSide(color: T.line),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: const BorderSide(color: T.line),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: const BorderSide(color: T.gold),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                Text('SECTIONS', style: ts(10, weight: 600, color: T.faint, track: 0.7)),
+                const Spacer(),
+                if (visible.length != data.sections.length)
+                  Text('${visible.length} of ${data.sections.length}',
+                      style: ts(9.5, color: T.gold)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Expanded(
+            child: ListView.builder(
+              itemCount: data.sections.length,
+              itemBuilder: (_, i) {
+                final s = data.sections[i];
+                final on = i == active;
+                final dim = !visible.contains(i);
+                return Opacity(
+                  opacity: dim ? 0.32 : 1,
+                  child: InkWell(
+                    onTap: () => onGo(i),
+                    borderRadius: BorderRadius.circular(5),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(5, 4, 5, 4),
+                      margin: const EdgeInsets.symmetric(vertical: 1),
+                      decoration: BoxDecoration(
+                        color: on ? T.surface : Colors.transparent,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        s.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: ts(12, color: on ? T.ink : T.body,
+                            weight: on ? 500 : 400),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+            child: Text(data.sourceSha.isEmpty ? '' : data.sourceSha,
+                style: ts(9.5, color: T.faint, track: 0.3)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One section, full record. Cards are summaries; this is the thing they point at.
+class SectionPage extends StatelessWidget {
+  final SectionData section;
+  final VoidCallback onBack;
+  final void Function(String) onOpenSource;
+  const SectionPage({
+    super.key,
+    required this.section,
+    required this.onBack,
+    required this.onOpenSource,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 18, 28, 64),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: InkWell(
+            onTap: onBack,
+            child: Text('Back to the map', style: ts(11.5, color: T.gold)),
+          ),
+        ),
+        const SizedBox(height: 14),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 780),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(section.label,
+                  style: ts(23, weight: 600, color: T.gold, height: 1.25)),
+              const SizedBox(height: 10),
+              if (section.sources.isNotEmpty)
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 6,
+                  children: [
+                    for (final src in section.sources)
+                      InkWell(
+                        onTap: () => onOpenSource(src['url']!),
+                        child: Text(src['label']!.replaceAll('**', ''),
+                            style: ts(11.5, color: T.gold)),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 14),
+              Container(height: 1, color: T.line2),
+              for (final c in section.claims)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(c.depth > 0 ? 20 : 0, 9, 0, 9),
+                  child: SelectableText(
+                    c.text,
+                    style: ts(c.depth > 0 ? 12.5 : 13.5,
+                        color: c.depth > 0 ? T.muted : T.body, height: 1.5),
+                  ),
+                ),
+              const SizedBox(height: 14),
+              InkWell(
+                onTap: onBack,
+                child: Text('Back to the map', style: ts(11.5, color: T.gold)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+
+/// The source itself, read inside the app. The original stays one click away,
+/// but it is not the only way in — private Notion pages refuse framing, so the
+/// text is fetched server-side and rendered here.
+class SourcePage extends StatelessWidget {
+  final String url;
+  final SourceDoc? doc;
+  final VoidCallback onBack;
+  const SourcePage({super.key, required this.url, required this.doc, required this.onBack});
+
+  String get _kindLabel {
+    if (url.contains('notion')) return 'Notion page';
+    if (url.contains('docs.google.com')) return 'Google Doc';
+    return 'Source';
+  }
+
+  List<Widget> _body(BuildContext context, String text) {
+    final out = <Widget>[];
+    var inCode = false;
+    for (final raw in text.split('\n')) {
+      final line = raw.trimRight();
+      if (line.trimLeft().startsWith('```')) {
+        inCode = !inCode;
+        continue;
+      }
+      if (inCode) {
+        out.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1),
+          child: SelectableText(line,
+              style: ts(11, color: T.body, height: 1.5, mono: true)),
+        ));
+        continue;
+      }
+      if (line.isEmpty) {
+        out.add(const SizedBox(height: 8));
+        continue;
+      }
+      if (line.startsWith('| ')) {
+        out.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SelectableText(line, style: ts(11, color: T.muted, mono: true)),
+          ),
+        ));
+        continue;
+      }
+      final heading = RegExp(r'^(#{1,3})\s+(.*)$').firstMatch(line);
+      if (heading != null) {
+        final level = heading.group(1)!.length;
+        out.add(Padding(
+          padding: EdgeInsets.only(top: level == 1 ? 16 : 12, bottom: 4),
+          child: Text(heading.group(2)!,
+              style: ts(level == 1 ? 17 : (level == 2 ? 14.5 : 13),
+                  weight: 600, color: T.gold, height: 1.3)),
+        ));
+        continue;
+      }
+      if (line.startsWith('- ') || line.startsWith('[ ] ') || line.startsWith('[x] ')) {
+        out.add(Padding(
+          padding: const EdgeInsets.fromLTRB(2, 2, 0, 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('•  ', style: ts(13, color: T.faint)),
+              Expanded(
+                child: SelectableText(line.length > 2 ? line.substring(2) : line,
+                    style: ts(13, color: T.body, height: 1.55)),
+              ),
+            ],
+          ),
+        ));
+        continue;
+      }
+      final num = RegExp(r'^(\d+)\.\s+(.*)$').firstMatch(line);
+      if (num != null) {
+        out.add(Padding(
+          padding: const EdgeInsets.fromLTRB(2, 2, 0, 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(width: 20, child: Text('${num.group(1)}.', style: ts(12, color: T.faint))),
+              Expanded(
+                child: SelectableText(num.group(2)!,
+                    style: ts(13, color: T.body, height: 1.55)),
+              ),
+            ],
+          ),
+        ));
+        continue;
+      }
+      out.add(Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: SelectableText(line, style: ts(13, color: T.body, height: 1.55)),
+      ));
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = doc;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 18, 28, 64),
+      children: [
+        Row(
+          children: [
+            InkWell(
+              onTap: onBack,
+              child: Text('Back', style: ts(11.5, color: T.gold)),
+            ),
+            const SizedBox(width: 14),
+            Text(_kindLabel, style: ts(10, weight: 600, color: T.faint, track: 0.7)),
+            const Spacer(),
+            InkWell(
+              onTap: () => openExternal(url),
+              child: Text(url.contains('notion') ? 'Open in Notion' : 'Open original',
+                  style: ts(11, color: T.muted)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(d == null ? _kindLabel : (d.title.isEmpty ? _kindLabel : d.title),
+                  style: ts(21, weight: 600, color: T.ink, height: 1.3)),
+              const SizedBox(height: 6),
+              SelectableText(url, style: ts(9.5, color: T.faint)),
+              const SizedBox(height: 14),
+              Container(height: 1, color: T.line2),
+              const SizedBox(height: 10),
+              if (d == null)
+                Text('Source text not fetched yet.', style: ts(12.5, color: T.muted))
+              else if (!d.ok)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(d.error == null
+                            ? 'This source returned no text.'
+                            : 'Could not fetch this source: ${d.error}',
+                        style: ts(12.5, color: T.neg)),
+                    const SizedBox(height: 10),
+                    InkWell(
+                      onTap: () => openExternal(url),
+                      child: Text('Open the original instead', style: ts(12, color: T.gold)),
+                    ),
+                  ],
+                )
+              else
+                ..._body(context, d.text),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A card is a summary: the first claims, then the way into the page.
+class SectionBlock extends StatelessWidget {
+  final SectionData section;
+  final VoidCallback onFocus;
+  final VoidCallback onOpen;
+  final void Function(String) onOpenSource;
+  const SectionBlock({
+    super.key,
+    required this.section,
+    required this.onFocus,
+    required this.onOpen,
+    required this.onOpenSource,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onOpen,
+      borderRadius: BorderRadius.circular(T.rS),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+        decoration: BoxDecoration(
+          color: T.card,
+          borderRadius: BorderRadius.circular(T.rS),
+          border: Border.all(color: T.goldWarm.withValues(alpha: 0.22)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(section.label,
+                style: ts(14.5, weight: 600, color: T.gold)),
+            const SizedBox(height: 8),
+            for (final c in section.claims.take(3))
+              Padding(
+                padding: EdgeInsets.fromLTRB(c.depth > 0 ? 16 : 0, 5, 0, 5),
+                child: Text(
+                  c.text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: ts(c.depth > 0 ? 11.5 : 12.5,
+                      color: c.depth > 0 ? T.muted : T.body, height: 1.45),
+                ),
+              ),
+            const SizedBox(height: 7),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                for (final src in section.sources)
+                  InkWell(
+                    onTap: () => onOpenSource(src['url']!),
+                    child: Text(src['label']!.replaceAll('**', ''),
+                        style: ts(10.5, color: T.gold)),
+                  ),
+                Text(section.claims.length > 3 ? 'View more' : 'Open page',
+                    style: ts(10.5, color: T.muted)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── budget lens ─────────────────────────────────────────────────────────────
+class BudgetLens extends StatefulWidget {
+  final List<Tx> tx;
+  const BudgetLens({super.key, required this.tx});
+  @override
+  State<BudgetLens> createState() => _BudgetLensState();
+}
+
+class _BudgetLensState extends State<BudgetLens> {
+  String _period = 'all';
+  String _month = '';
+  String _q = '';
+  final Set<String> _cats = {};
+  int _limit = 120;
+
+  List<String> get _months => (widget.tx.map((t) => t.m).toSet().toList()..sort());
+
+  static String _peakLabel(List<Tx> rows) {
+    final byMonth = <String, List<double>>{};
+    for (final t in rows) {
+      final e = byMonth.putIfAbsent(t.m, () => <double>[0, 0]);
+      if (t.amt > 0) {
+        e[0] += t.amt;
+      } else {
+        e[1] -= t.amt;
+      }
+    }
+    if (byMonth.isEmpty) return '';
+    var maxIn = 0.0, maxOut = 0.0;
+    for (final e in byMonth.values) {
+      if (e[0] > maxIn) maxIn = e[0];
+      if (e[1] > maxOut) maxOut = e[1];
+    }
+    return 'peak month · in ${money(maxIn, dec: 0)} · out ${money(maxOut, dec: 0)}';
+  }
+
+  List<Tx> get _filtered {
+    final ms = _months;
+    Set<String>? keep;
+    if (_month.isNotEmpty) {
+      keep = {_month};
+    } else if (_period == 'cur') {
+      keep = {ms.last};
+    } else if (_period != 'all') {
+      final n = int.parse(_period);
+      keep = ms.sublist(ms.length - n < 0 ? 0 : ms.length - n).toSet();
+    }
+    final q = _q.toLowerCase();
+    final rows = widget.tx.where((t) {
+      if (keep != null && !keep.contains(t.m)) return false;
+      if (_cats.isNotEmpty && !_cats.contains(t.cat)) return false;
+      if (q.isNotEmpty && !'${t.desc} ${t.sub} ${t.cat}'.toLowerCase().contains(q)) return false;
+      return true;
+    }).toList();
+    rows.sort((a, b) => b.d.compareTo(a.d));
+    return rows;
+  }
+
+  // ---- at-a-glance aggregates over the filtered rows ----
+  Map<String, List<double>> _byCat(List<Tx> rows) {
+    final m = <String, List<double>>{};
+    for (final t in rows) {
+      if (t.amt >= 0) continue;
+      final e = m.putIfAbsent(t.cat, () => [0, 0]);
+      e[0] += -t.amt;
+      e[1] += 1;
+    }
+    return m;
+  }
+
+  Map<String, List<double>> _byPayee(List<Tx> rows) {
+    final m = <String, List<double>>{};
+    for (final t in rows) {
+      final key = (t.sub.trim().isNotEmpty ? t.sub : t.desc).trim();
+      final e = m.putIfAbsent(key, () => [0, 0, 0]);
+      if (t.amt < 0) {
+        e[0] += -t.amt;
+      } else {
+        e[1] += t.amt;
+      }
+      e[2] += 1; // transaction count, rendered as "txns"
+    }
+    return m;
+  }
+
+  static List<MapEntry<String, List<double>>> _top(Map<String, List<double>> m, int n) {
+    final l = m.entries.toList()..sort((a, b) => b.value[0].compareTo(a.value[0]));
+    return l.take(n).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _filtered;
+    final inSum = rows.where((t) => t.amt > 0).fold<double>(0, (a, t) => a + t.amt);
+    final outSum = rows.where((t) => t.amt < 0).fold<double>(0, (a, t) => a - t.amt);
+    final net = inSum - outSum;
+    final cats = (widget.tx.map((t) => t.cat).toSet().toList()..sort());
+    final balance = widget.tx.isEmpty ? 0.0 : widget.tx.last.bal;
+    final asOf = widget.tx.isEmpty ? '' : widget.tx.last.d;
+    final months = rows.map((t) => t.m).toSet().length;
+    final avgOut = months == 0 ? 0.0 : outSum / months;
+    final avgIn = months == 0 ? 0.0 : inSum / months;
+
+    final catTotals = _byCat(rows);
+    final payees = _byPayee(rows);
+    final largest = rows.where((t) => t.amt < 0).toList()
+      ..sort((a, b) => a.amt.compareTo(b.amt));
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        final wide = c.maxWidth >= 1040;
+        final shown = rows.take(_limit).toList();
+        final left = _CatsPanel(totals: catTotals, outSum: outSum);
+        final right = _TrendPanel(rows: rows, inSum: inSum, outSum: outSum, avgIn: avgIn, avgOut: avgOut);
+        final band1 = wide
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(flex: 5, child: left),
+                const SizedBox(width: 12),
+                Expanded(flex: 4, child: right),
+              ])
+            : Column(children: [left, const SizedBox(height: 12), right]);
+        final band2 = wide
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(flex: 5, child: _PayeePanel(payees: _top(payees, 8))),
+                const SizedBox(width: 12),
+                Expanded(flex: 4, child: _LargestPanel(rows: largest.take(8).toList())),
+              ])
+            : Column(children: [
+                _PayeePanel(payees: _top(payees, 8)),
+                const SizedBox(height: 12),
+                _LargestPanel(rows: largest.take(8).toList()),
+              ]);
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 48),
+          children: [
+            _KpiStrip(
+              balance: balance,
+              asOf: asOf,
+              inSum: inSum,
+              outSum: outSum,
+              net: net,
+              count: rows.length,
+              months: months,
+            ),
+            const SizedBox(height: 10),
+            _Filters(
+              period: _period,
+              month: _month,
+              months: _months,
+              cats: cats,
+              selected: _cats,
+              onPeriod: (v) => setState(() { _period = v; _month = ''; _limit = 120; }),
+              onMonth: (v) => setState(() { _month = v; _limit = 120; }),
+              onQuery: (v) => setState(() { _q = v; _limit = 120; }),
+              onCat: (c) => setState(() {
+                if (_cats.contains(c)) {
+                  _cats.remove(c);
+                } else {
+                  _cats.add(c);
+                }
+                _limit = 120;
+              }),
+              onReset: () => setState(() {
+                _period = 'all';
+                _month = '';
+                _q = '';
+                _cats.clear();
+                _limit = 120;
+              }),
+            ),
+            const SizedBox(height: 12),
+            band1,
+            const SizedBox(height: 12),
+            band2,
+            const SizedBox(height: 14),
+            Container(height: 1, color: T.line2),
+            _Head(),
+            for (final t in shown) TxRow(tx: t),
+            if (rows.length > shown.length)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(
+                  children: [
+                    Text('${shown.length} of ${rows.length} rows',
+                        style: ts(10.5, color: T.faint)),
+                    const SizedBox(width: 14),
+                    TextButton(
+                      onPressed: () => setState(() => _limit += 250),
+                      child: Text(
+                          'Show ${rows.length - shown.length > 250 ? 250 : rows.length - shown.length} more',
+                          style: ts(12, color: T.gold)),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text('${rows.length} rows', style: ts(10.5, color: T.faint)),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Buxfer-style glance strip: every figure that matters, one line, no scrolling.
+class _KpiStrip extends StatelessWidget {
+  final double balance, inSum, outSum, net;
+  final String asOf;
+  final int count, months;
+  const _KpiStrip({
+    required this.balance,
+    required this.asOf,
+    required this.inSum,
+    required this.outSum,
+    required this.net,
+    required this.count,
+    required this.months,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: T.card,
+        border: Border.all(color: T.line),
+        borderRadius: BorderRadius.circular(T.rS),
+      ),
+      child: Wrap(
+        spacing: 26,
+        runSpacing: 10,
+        crossAxisAlignment: WrapCrossAlignment.end,
+        children: [
+          _Kpi(label: 'BALANCE', value: money(balance), color: T.ink, sub: asOf, big: true),
+          _Kpi(label: 'IN', value: money(inSum, dec: 0), color: T.pos,
+              sub: months == 0 ? '' : '${money(inSum / months, dec: 0)}/mo'),
+          _Kpi(label: 'OUT', value: money(-outSum, dec: 0), color: T.neg,
+              sub: months == 0 ? '' : '${money(outSum / months, dec: 0)}/mo'),
+          _Kpi(label: 'NET', value: money(net, dec: 0),
+              color: net >= 0 ? T.pos : T.neg, sub: months == 0 ? '' : '$months mo'),
+          _Kpi(label: 'SAVE RATE', value: inSum == 0 ? '—' : '${(net / inSum * 100).toStringAsFixed(0)}%',
+              color: net >= 0 ? T.pos : T.neg),
+          _Kpi(label: 'TRANSACTIONS', value: '$count', color: T.body),
+        ],
+      ),
+    );
+  }
+}
+
+class _Kpi extends StatelessWidget {
+  final String label, value, sub;
+  final Color color;
+  final bool big;
+  const _Kpi({
+    required this.label,
+    required this.value,
+    required this.color,
+    this.sub = '',
+    this.big = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: ts(9, weight: 600, color: T.faint, track: 0.8)),
+        const SizedBox(height: 2),
+        Text(value,
+            style: ts(big ? 21 : 14,
+                weight: 600,
+                color: color,
+                track: big ? -0.4 : 0,
+                height: 1.15)),
+        if (sub.isNotEmpty) Text(sub, style: ts(9, color: T.faint)),
+      ],
+    );
+  }
+}
+
+class _Panel extends StatelessWidget {
+  final String title;
+  final String? note;
+  final List<Widget> children;
+  const _Panel({required this.title, this.note, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: T.card,
+        border: Border.all(color: T.line),
+        borderRadius: BorderRadius.circular(T.rS),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(title, style: ts(9, weight: 600, color: T.faint, track: 0.8)),
+              ),
+              if (note != null) Text(note!, style: ts(9, color: T.faint)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+class _CatsPanel extends StatelessWidget {
+  final Map<String, List<double>> totals;
+  final double outSum;
+  const _CatsPanel({required this.totals, required this.outSum});
+
+  @override
+  Widget build(BuildContext context) {
+    final list = _BudgetLensState._top(totals, 9);
+    return _Panel(
+      title: 'SPENDING BY CATEGORY',
+      note: 'top ${list.length} of ${totals.length}',
+      children: [
+        for (final e in list)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 132,
+                  child: Text(e.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ts(11, color: T.body)),
+                ),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      Container(height: 5, color: T.line),
+                      FractionallySizedBox(
+                        widthFactor: outSum == 0
+                            ? 0
+                            : (e.value[0] / list.first.value[0]).clamp(0.0, 1.0),
+                        child: Container(height: 5, color: T.goldWarm),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 74,
+                  child: Text(money(e.value[0], dec: 0),
+                      textAlign: TextAlign.right,
+                      style: ts(10.5, color: T.body)),
+                ),
+                SizedBox(
+                  width: 40,
+                  child: Text(
+                      outSum == 0 ? '' : '${(e.value[0] / outSum * 100).toStringAsFixed(0)}%',
+                      textAlign: TextAlign.right,
+                      style: ts(10, color: T.faint)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _TrendPanel extends StatelessWidget {
+  final List<Tx> rows;
+  final double inSum, outSum, avgIn, avgOut;
+  const _TrendPanel({
+    required this.rows,
+    required this.inSum,
+    required this.outSum,
+    required this.avgIn,
+    required this.avgOut,
+  });
+
+  double _monthMax() {
+    final m = <String, List<double>>{};
+    for (final t in rows) {
+      final e = m.putIfAbsent(t.m, () => [0, 0]);
+      if (t.amt > 0) {
+        e[0] += t.amt;
+      } else {
+        e[1] -= t.amt;
+      }
+    }
+    var maxV = 0.0;
+    for (final e in m.values) {
+      if (e[0] > maxV) maxV = e[0];
+      if (e[1] > maxV) maxV = e[1];
+    }
+    return maxV;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _Panel(
+      title: 'IN / OUT BY MONTH',
+      note: 'avg in ${money(avgIn, dec: 0)} · out ${money(avgOut, dec: 0)} · scale 0–${money(_monthMax(), dec: 0)}',
+      children: [
+        Row(
+          children: [
+            _LegendDot(color: T.pos, label: 'in'),
+            const SizedBox(width: 10),
+            _LegendDot(color: T.neg, label: 'out'),
+            const Spacer(),
+            Text(_BudgetLensState._peakLabel(rows), style: ts(9, color: T.faint)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SizedBox(height: 128, child: CustomPaint(painter: MonthBars(rows), size: Size.infinite)),
+      ],
+    );
+  }
+}
+
+class _PayeePanel extends StatelessWidget {
+  final List<MapEntry<String, List<double>>> payees;
+  const _PayeePanel({required this.payees});
+
+  @override
+  Widget build(BuildContext context) {
+    return _Panel(
+      title: 'TOP PAYEES',
+      note: '${payees.length} shown',
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(
+            children: [
+              Expanded(child: Text('payee', style: ts(8.5, color: T.faint))),
+              SizedBox(
+                  width: 30,
+                  child: Text('txns', textAlign: TextAlign.right, style: ts(8.5, color: T.faint))),
+              const SizedBox(width: 8),
+              SizedBox(
+                  width: 70,
+                  child: Text('out', textAlign: TextAlign.right, style: ts(8.5, color: T.faint))),
+              const SizedBox(width: 8),
+              SizedBox(
+                  width: 62,
+                  child: Text('in', textAlign: TextAlign.right, style: ts(8.5, color: T.faint))),
+            ],
+          ),
+        ),
+        for (final e in payees)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(e.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ts(11, color: T.body)),
+                ),
+                SizedBox(
+                  width: 30,
+                  child: Text('${e.value[2].toInt()}',
+                      textAlign: TextAlign.right, style: ts(9.5, color: T.faint)),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 70,
+                  child: Text(money(e.value[0], dec: 0),
+                      textAlign: TextAlign.right, style: ts(10.5, color: T.neg)),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 62,
+                  child: Text(e.value[1] == 0 ? '' : money(e.value[1], dec: 0),
+                      textAlign: TextAlign.right, style: ts(10.5, color: T.pos)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _LargestPanel extends StatelessWidget {
+  final List<Tx> rows;
+  const _LargestPanel({required this.rows});
+
+  @override
+  Widget build(BuildContext context) {
+    return _Panel(
+      title: 'LARGEST EXPENSES',
+      note: 'top ${rows.length}',
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(
+            children: [
+              SizedBox(width: 56, child: Text('date', style: ts(8.5, color: T.faint))),
+              Expanded(child: Text('what', style: ts(8.5, color: T.faint))),
+              Text('amount', style: ts(8.5, color: T.faint)),
+            ],
+          ),
+        ),
+        for (final t in rows)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 56,
+                  child: Text(t.d, style: ts(9.5, color: T.faint)),
+                ),
+                Expanded(
+                  child: Text(t.desc,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ts(11, color: T.body)),
+                ),
+                const SizedBox(width: 8),
+                Text(money(t.amt, dec: 0), style: ts(10.5, color: T.neg)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  final Color color;
+  final String label;
+  const _LegendDot({required this.color, required this.label});
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(1.5)),
+          ),
+          const SizedBox(width: 4),
+          Text(label, style: ts(9.5, color: T.faint)),
+        ],
+      );
+}
+
+
+
+
+
+class _Filters extends StatelessWidget {
+  final String period;
+  final String month;
+  final List<String> months;
+  final List<String> cats;
+  final Set<String> selected;
+  final void Function(String) onPeriod;
+  final void Function(String) onMonth;
+  final void Function(String) onQuery;
+  final void Function(String) onCat;
+  final VoidCallback onReset;
+
+  const _Filters({
+    required this.period,
+    required this.month,
+    required this.months,
+    required this.cats,
+    required this.selected,
+    required this.onPeriod,
+    required this.onMonth,
+    required this.onQuery,
+    required this.onCat,
+    required this.onReset,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const periods = {'all': 'All', '12': '12m', '6': '6m', '3': '3m', 'cur': 'This month'};
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              height: 26,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: T.card,
+                border: Border.all(color: T.line),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final e in periods.entries)
+                    GestureDetector(
+                      onTap: () => onPeriod(e.key),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: period == e.key ? T.surface : Colors.transparent,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(e.value,
+                            style: ts(11, weight: period == e.key ? 600 : 400,
+                                color: period == e.key ? T.gold : T.muted)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            _MiniDropdown(
+              value: month,
+              items: {'': 'Month', for (final m in months) m: m},
+              onChanged: onMonth,
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 200,
+              height: 26,
+              child: TextField(
+                onChanged: onQuery,
+                style: ts(11.5, color: T.body),
+                cursorHeight: 12,
+                decoration: InputDecoration(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  hintText: 'Search',
+                ),
+              ),
+            ),
+            const Spacer(),
+            if (selected.isNotEmpty || period != 'all' || month.isNotEmpty)
+              GestureDetector(
+                onTap: onReset,
+                child: Text('Clear', style: ts(11, color: T.gold)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              Text('CATEGORY', style: ts(9, weight: 600, color: T.faint, track: 0.8)),
+              const SizedBox(width: 10),
+              for (final c in cats) ...[
+                GestureDetector(
+                  onTap: () => onCat(c),
+                  child: Container(
+                    height: 22,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: selected.contains(c) ? T.goldSoft : Colors.transparent,
+                      border: Border.all(
+                          color: selected.contains(c) ? T.gold : T.line2),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(c,
+                        style: ts(10.5,
+                            color: selected.contains(c) ? T.gold : T.muted,
+                            weight: selected.contains(c) ? 600 : 400)),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniDropdown extends StatelessWidget {
+  final String value;
+  final Map<String, String> items;
+  final void Function(String) onChanged;
+  const _MiniDropdown({required this.value, required this.items, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: T.card,
+        border: Border.all(color: T.line),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: items.containsKey(value) ? value : items.keys.first,
+          dropdownColor: T.surface,
+          isDense: true,
+          icon: const Icon(Icons.expand_more_rounded, size: 15, color: T.faint),
+          style: ts(11.5, color: T.body),
+          items: [
+            for (final e in items.entries)
+              DropdownMenuItem(value: e.key, child: Text(e.value, style: ts(12, color: T.body))),
+          ],
+          onChanged: (v) => onChanged(v ?? ''),
+        ),
+      ),
+    );
+  }
+}
+
+class _Head extends StatelessWidget {
+  const _Head();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget th(String t, {bool right = false, int flex = 1}) => Expanded(
+          flex: flex,
+          child: Text(t,
+              textAlign: right ? TextAlign.right : TextAlign.left,
+              style: ts(10, weight: 600, color: T.faint, track: 0.7)),
+        );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          th('DATE', flex: 2),
+          th('DESCRIPTION', flex: 6),
+          th('CATEGORY', flex: 3),
+          th('AMOUNT', right: true, flex: 2),
+          th('BALANCE', right: true, flex: 2),
+        ],
+      ),
+    );
+  }
+}
+
+class TxRow extends StatefulWidget {
+  final Tx tx;
+  const TxRow({super.key, required this.tx});
+  @override
+  State<TxRow> createState() => _TxRowState();
+}
+
+class _TxRowState extends State<TxRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tx;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Container(
+        color: _hover ? T.surface : Colors.transparent,
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: 2, child: Text(t.d, style: ts(12, color: T.muted))),
+            Expanded(
+              flex: 6,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t.desc, style: ts(12.5, color: T.body)),
+                  if (t.sub.isNotEmpty) Text(t.sub, style: ts(11, color: T.faint)),
+                ],
+              ),
+            ),
+            Expanded(flex: 3, child: Text(t.cat, style: ts(12, color: T.muted))),
+            Expanded(
+              flex: 2,
+              child: Text(money(t.amt),
+                  textAlign: TextAlign.right,
+                  style: ts(12.5, color: t.amt < 0 ? T.neg : T.pos)),
+            ),
+            Expanded(
+              flex: 2,
+              child: Text(money(t.bal),
+                  textAlign: TextAlign.right, style: ts(12.5, color: T.muted)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class MonthBars extends CustomPainter {
+  final List<Tx> rows;
+  MonthBars(this.rows);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final byMonth = <String, List<double>>{};
+    for (final t in rows) {
+      final e = byMonth.putIfAbsent(t.m, () => <double>[0, 0]);
+      if (t.amt > 0) {
+        e[0] += t.amt;
+      } else {
+        e[1] -= t.amt;
+      }
+    }
+    final months = byMonth.keys.toList()..sort();
+    if (months.isEmpty) return;
+
+    var maxV = 1.0;
+    for (final m in months) {
+      for (final v in byMonth[m]!) {
+        if (v > maxV) maxV = v;
+      }
+    }
+
+    const padB = 20.0;
+    final baseY = size.height - padB;
+    const top = 4.0;
+    final slot = size.width / months.length;
+    final bw = (slot * 0.22).clamp(3.0, 18.0);
+
+    final grid = Paint()..color = T.line2;
+    for (final f in [0.33, 0.66]) {
+      final y = baseY - (baseY - top) * f;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+    final axis = Paint()..color = T.line2;
+    canvas.drawLine(Offset(0, baseY), Offset(size.width, baseY), axis);
+
+    final maxLabel = TextPainter(
+      text: TextSpan(text: money(maxV, dec: 0), style: ts(9, color: T.faint)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    maxLabel.paint(canvas, Offset(0, 0));
+
+    final pIn = Paint()..color = T.pos.withValues(alpha: 0.85);
+    final pOut = Paint()..color = T.neg.withValues(alpha: 0.85);
+
+    for (var i = 0; i < months.length; i++) {
+      final m = months[i];
+      final x = i * slot;
+      final inH = (baseY - top) * (byMonth[m]![0] / maxV);
+      final outH = (baseY - top) * (byMonth[m]![1] / maxV);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(x + slot * 0.28, baseY - inH, bw, inH), const Radius.circular(1.5)),
+        pIn,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(x + slot * 0.28 + bw + 2, baseY - outH, bw, outH),
+            const Radius.circular(1.5)),
+        pOut,
+      );
+      if (months.length <= 13 || i % 2 == 0) {
+        final tp = TextPainter(
+          text: TextSpan(text: m.substring(2), style: ts(9.5, color: T.faint, track: 0.2)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(x + slot / 2 - tp.width / 2, baseY + 5));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant MonthBars old) => old.rows.length != rows.length;
+}

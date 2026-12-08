@@ -1,0 +1,164 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pistisai_mindmap/main.dart';
+
+// Test fixtures only — the source strings are labels, not citations to real lines.
+GraphData fake() {
+  final sections = <SectionData>[
+    SectionData('0', '0. Right now', [Claim('first section claim', 'fixture:10', 0)], const []),
+    SectionData(
+        '1',
+        '1. The person',
+        [Claim('second section claim', 'fixture:20', 0)],
+        [
+          {'label': 'Fixture source', 'url': 'https://app.notion.com/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'},
+        ]),
+    SectionData('2', '2. The people',
+        List.generate(6, (i) => Claim('people claim $i', 'fixture:p$i', 0)), const []),
+    for (var i = 3; i < 12; i++)
+      SectionData('$i', '$i. Filler $i',
+          List.generate(6, (j) => Claim('filler $i.$j', 'fixture:$i$j', 0)), const []),
+  ];
+  final tx = [
+    Tx('2026-12-07', '2026-12', 'shop', '', -10.0, 100.0, 'Groceries'),
+    Tx('2026-12-01', '2026-12', 'benefit', '', 845.0, 110.0, 'Income'),
+  ];
+  return GraphData('2026-12-08T17:19:00-05:00', 'abc123', {'title': 'Test map'}, sections, tx, 3);
+}
+
+void main() {
+  testWidgets('sidebar rows drive the map: tapping marks the section active', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake()))));
+    await tester.pumpAndSettle();
+
+    Text row(String label) => tester.widget<Text>(
+          find.descendant(of: find.byType(Sidebar), matching: find.text(label)).first,
+        );
+
+    expect(row('Right now').style?.color, T.ink);
+    expect(row('The people').style?.color, T.body);
+
+    await tester.tap(find.descendant(of: find.byType(Sidebar), matching: find.text('The people')));
+    await tester.pumpAndSettle();
+
+    expect(row('The people').style?.color, T.ink,
+        reason: 'the tapped sidebar row becomes the active section');
+    expect(row('Right now').style?.color, T.body);
+  });
+
+  testWidgets('a card is a summary and opens its own page', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake()))));
+    await tester.pumpAndSettle();
+
+    // the grid summarises: claim 4 of a 6-claim section is not on the card
+    expect(find.text('people claim 4'), findsNothing);
+
+    final card = find.ancestor(
+      of: find.text('The people'),
+      matching: find.byType(SectionBlock),
+    );
+    await tester.tap(find.descendant(of: card, matching: find.text('View more')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Back to the map'), findsWidgets, reason: 'the section page has a way back');
+    expect(find.text('people claim 4'), findsOneWidget, reason: 'the page shows every claim');
+    expect(find.textContaining('line '), findsNothing,
+        reason: 'no line-number clutter on the page');
+
+    await tester.tap(find.text('Back to the map').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Back to the map'), findsNothing);
+  });
+
+  testWidgets('a source opens as its own page, with the original one click away', (tester) async {
+    final data = fake();
+    final url = data.sections[1].sources.first['url']!;
+    final sources = {
+      url: SourceDoc(
+        url: url,
+        title: 'Fixture Notion page',
+        kind: 'notion',
+        text: '# Heading\n- first bullet\nplain paragraph line',
+        error: null,
+      ),
+    };
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MapLens(data: data, sources: sources)),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(data.sections[1].sources.first['label']!).first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Heading'), findsOneWidget, reason: 'fetched source text renders in-app');
+    expect(find.text('first bullet'), findsOneWidget);
+    expect(find.text('Open in Notion'), findsOneWidget, reason: 'the original stays reachable');
+    expect(find.text('Back'), findsOneWidget);
+
+    await tester.tap(find.text('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open in Notion'), findsNothing);
+  });
+
+  testWidgets('sidebar filter narrows the index', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake()))));
+    await tester.pumpAndSettle();
+    // no counter when nothing is filtered
+    expect(find.text('12/12'), findsNothing);
+    expect(find.textContaining(' of '), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, 'people');
+    await tester.pumpAndSettle();
+    // a filter is active, so the count is real information now
+    expect(find.text('1 of 12'), findsOneWidget);
+  });
+
+  testWidgets('the wordmark goes home from any page', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const MaterialApp(home: Shell()));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // the shell has no data in a test env, so verify the contract instead:
+    // TopBar requires a home callback and the wordmark dispatches it
+    var home = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TopBar(
+          tab: 0,
+          onTab: (_) {},
+          onHome: () => home++,
+          title: 'Demo record',
+          generated: '2026-12-08T17:19:00-05:00',
+          onReload: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mindmap'));
+    await tester.pumpAndSettle();
+    expect(home, 1, reason: 'tapping the wordmark dispatches the home action');
+  });
+
+  testWidgets('budget lens shows the glance strip and the panels', (tester) async {
+    tester.view.physicalSize = const Size(1500, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: BudgetLens(tx: fake().tx))));
+    await tester.pumpAndSettle();
+
+    expect(find.text('BALANCE'), findsWidgets);
+    expect(find.text('TRANSACTIONS'), findsOneWidget);
+    expect(find.text('SPENDING BY CATEGORY'), findsOneWidget);
+    expect(find.text('IN / OUT BY MONTH'), findsOneWidget);
+    expect(find.text('TOP PAYEES'), findsOneWidget);
+    expect(find.text('LARGEST EXPENSES'), findsOneWidget);
+  });
+}
