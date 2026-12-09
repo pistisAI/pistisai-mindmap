@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pistisai_mindmap/main.dart';
+import 'package:pistisai_mindmap/src/cartography.dart';
 
 // Test fixtures only — the source strings are labels, not citations to real lines.
 GraphData fake() {
@@ -316,6 +317,85 @@ void main() {
     expect(find.text('·47'), findsOneWidget);
     // the filename must not appear again beside each claim
     expect(find.textContaining('demo-record.md:46'), findsNothing);
+  });
+
+  group('the cartography', () {
+    const nodeA = CartoNode(id: 'a', label: 'Ada', sub: '3×', weight: 3);
+    const nodeB = CartoNode(id: 'b', label: 'Bo', sub: '1×', weight: 1);
+    const nodeC = CartoNode(id: 'c', label: 'Cy', sub: '0×', weight: 0);
+    const nodes = [nodeA, nodeB, nodeC];
+    const edges = [CartoEdge('a', 'b', weight: 2)];
+    final theme = CartoTheme(
+      bg: T.bg, card: T.card, gold: T.gold, ink: T.ink, body: T.body,
+      faint: T.faint, muted: T.muted, line: T.line,
+      text: (size, {FontWeight? weight, Color? color}) =>
+          ts(size, weight: weight?.value ?? 400, color: color ?? T.body),
+    );
+
+    test('layout is deterministic and stays inside the frame', () {
+      final one = layoutCartography(nodes, edges);
+      final two = layoutCartography(nodes, edges);
+      expect(one, two);
+      for (final p in one.values) {
+        expect(p.dx, inInclusiveRange(0.07, 0.93));
+        expect(p.dy, inInclusiveRange(0.07, 0.93));
+      }
+    });
+
+    test('two nodes joined by a line end up closer than two that are not', () {
+      final p = layoutCartography(nodes, edges);
+      final joined = (p['a']! - p['b']!).distance;
+      final apart = (p['a']! - p['c']!).distance;
+      expect(joined, lessThan(apart));
+    });
+
+    testWidgets('clicking a node opens it', (tester) async {
+      String? opened;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: Cartography(
+              nodes: nodes,
+              edges: edges,
+              theme: theme,
+              onOpen: (id) => opened = id,
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final at = layoutCartography(nodes, edges)['a']!;
+      await tester.tapAt(Offset(at.dx * 800, at.dy * 600));
+      await tester.pump();
+      expect(opened, 'a');
+    });
+
+    testWidgets('a node can be dragged off where the layout put it', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: Cartography(
+              nodes: nodes,
+              edges: edges,
+              theme: theme,
+              onOpen: (_) {},
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final at = layoutCartography(nodes, edges)['a']!;
+      final start = Offset(at.dx * 800, at.dy * 600);
+      await tester.dragFrom(start, const Offset(120, 80));
+      await tester.pumpAndSettle();
+      // the drag must not throw, and the app must still be drawing the map
+      expect(find.byType(CustomPaint), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   test('a source is shown as its line, not as the filename over and over', () {

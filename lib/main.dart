@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +8,7 @@ import 'src/fetch.dart';
 import 'src/open.dart';
 import 'src/record_path.dart';
 import 'src/server/web_server.dart';
+import 'src/cartography.dart';
 import 'src/setup/setup.dart';
 import 'src/url.dart';
 
@@ -1060,6 +1060,155 @@ class _MapLensState extends State<MapLens> {
   }
 }
 
+
+/// The app's colours, handed to the cartography so that file stays generic.
+CartoTheme get cartoTheme => CartoTheme(
+      bg: T.bg,
+      card: T.card,
+      gold: T.gold,
+      ink: T.ink,
+      body: T.body,
+      faint: T.faint,
+      muted: T.muted,
+      line: T.line,
+      text: (size, {FontWeight? weight, Color? color}) => ts(
+        size,
+        weight: weight?.value ?? 400,
+        color: color ?? T.body,
+      ),
+    );
+
+/// People as a map: nodes sized by how often the record names them, lines where one
+/// claim named two of them.
+class _PeopleGraph extends StatelessWidget {
+  final List<Person> people;
+  final int total;
+  final List<CoMention> links;
+  final void Function(String) onOpen;
+  const _PeopleGraph({
+    required this.people,
+    required this.total,
+    required this.links,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+        child: Row(children: [
+          Text('$total people · node size = times named', style: ts(11, color: T.faint)),
+          const Spacer(),
+          Text(
+            links.isEmpty
+                ? 'no two people share a claim yet'
+                : 'a line = two names in one claim; thicker = more claims',
+            style: ts(10, color: T.faint),
+          ),
+        ]),
+      ),
+      Expanded(
+        child: Cartography(
+          nodes: [
+            for (final p in people)
+              CartoNode(
+                id: p.id,
+                label: p.name,
+                sub: p.role.isEmpty ? '${p.mentions}× named' : p.shortRole,
+                weight: p.mentions.toDouble(),
+              ),
+          ],
+          edges: [
+            for (final l in links)
+              if (people.any((p) => p.id == l.a) && people.any((p) => p.id == l.b))
+                CartoEdge(l.a, l.b, weight: l.weight.toDouble()),
+          ],
+          theme: cartoTheme,
+          onOpen: onOpen,
+          caption: '',
+          emptyNote: 'Nothing matches that filter',
+        ),
+      ),
+    ]);
+  }
+}
+
+/// Sections as a map: sized by claim count, joined where they cite the same document.
+class _MapGraph extends StatelessWidget {
+  final GraphData data;
+  final List<int> visible;
+  final void Function(int) onOpen;
+  final VoidCallback onCards;
+  const _MapGraph(
+      {required this.data, required this.visible, required this.onOpen, required this.onCards});
+
+  List<CartoEdge> get _links {
+    final byUrl = <String, List<int>>{};
+    for (final i in visible) {
+      for (final src in data.sections[i].sources) {
+        final url = src['url'] ?? '';
+        if (url.isEmpty) continue;
+        byUrl.putIfAbsent(url, () => []).add(i);
+      }
+    }
+    final weight = <String, int>{};
+    for (final rows in byUrl.values) {
+      for (var a = 0; a < rows.length; a++) {
+        for (var b = a + 1; b < rows.length; b++) {
+          final key = '${rows[a]}|${rows[b]}';
+          weight[key] = (weight[key] ?? 0) + 1;
+        }
+      }
+    }
+    return [
+      for (final entry in weight.entries)
+        CartoEdge(entry.key.split('|')[0], entry.key.split('|')[1],
+            weight: entry.value.toDouble()),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final links = _links;
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+        child: Row(children: [
+          Text('${visible.length} sections · node size = claims', style: ts(11, color: T.faint)),
+          const Spacer(),
+          Text(
+            links.isEmpty
+                ? 'no two sections cite the same document'
+                : 'a line = both sections cite the same document',
+            style: ts(10, color: T.faint),
+          ),
+          const SizedBox(width: 12),
+          viewChips(cards: false, onCards: onCards, onGraph: () {}),
+        ]),
+      ),
+      Expanded(
+        child: Cartography(
+          nodes: [
+            for (final i in visible)
+              CartoNode(
+                id: '$i',
+                label: data.sections[i].label,
+                sub: '${data.sections[i].claims.length} claims · §${data.sections[i].n}',
+                weight: data.sections[i].claims.length.toDouble(),
+              ),
+          ],
+          edges: links,
+          theme: cartoTheme,
+          onOpen: (id) => onOpen(int.parse(id)),
+          caption: '',
+          emptyNote: 'Nothing in this profile yet',
+        ),
+      ),
+    ]);
+  }
+}
+
 /// Balanced columns: each block goes to the currently shortest column, so a tall
 /// card does not leave a gap under it. No package, no fixed row heights.
 class _Masonry extends StatelessWidget {
@@ -1923,261 +2072,6 @@ Widget _chip(String label, bool on, VoidCallback tap) {
 /// The people as a cartography: a ring of nodes sized by how often the record names
 /// them, and a line wherever one claim named two of them. The cards stay for reading;
 /// this is for seeing. Nothing is drawn that the record does not say.
-class _PeopleGraph extends StatelessWidget {
-  final List<Person> people;
-  final int total;
-  final List<CoMention> links;
-  final void Function(String) onOpen;
-  const _PeopleGraph({
-    required this.people,
-    required this.total,
-    required this.links,
-    required this.onOpen,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (people.isEmpty) {
-      return Center(child: Text('Nothing matches that filter', style: ts(12.5, color: T.muted)));
-    }
-    return LayoutBuilder(builder: (context, c) {
-      final size = Size(c.maxWidth, c.maxHeight);
-      final sorted = [...people]..sort((a, b) => b.mentions.compareTo(a.mentions));
-      final centre = Offset(size.width / 2, size.height / 2);
-      final radius = (size.shortestSide / 2) - 84;
-      final spots = <String, Offset>{};
-      for (var i = 0; i < sorted.length; i++) {
-        final angle = -1.5708 + (2 * 3.14159265 * i / sorted.length);
-        spots[sorted[i].id] = centre +
-            Offset(math.cos(angle) * radius, math.sin(angle) * radius);
-      }
-      final drawn = [for (final l in links) if (spots.containsKey(l.a) && spots.containsKey(l.b)) l];
-      return Stack(children: [
-        Positioned.fill(
-          child: GestureDetector(
-            onTapUp: (d) {
-              for (final p in sorted) {
-                if ((spots[p.id]! - d.localPosition).distance <= 14 + 3 * math.sqrt(p.mentions)) {
-                  onOpen(p.id);
-                  return;
-                }
-              }
-            },
-            child: CustomPaint(
-              painter: _GraphPainter(spots: spots, people: sorted, links: drawn),
-              size: size,
-            ),
-          ),
-        ),
-        Positioned(
-          left: 18,
-          top: 14,
-          child: Text('$total people · node size = times named', style: ts(11, color: T.faint)),
-        ),
-        Positioned(
-          left: 18,
-          bottom: 16,
-          right: 18,
-          child: Text(
-            drawn.isEmpty
-                ? 'No two people share a claim yet, so there are no lines.'
-                : 'A line means two names stood in one claim; the thicker it is, the more claims they share.',
-            style: ts(10, color: T.faint, height: 1.4),
-          ),
-        ),
-      ]);
-    });
-  }
-}
-
-class _GraphPainter extends CustomPainter {
-  final Map<String, Offset> spots;
-  final List<Person> people;
-  final List<CoMention> links;
-  _GraphPainter({required this.spots, required this.people, required this.links});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (final l in links) {
-      final a = spots[l.a]!, b = spots[l.b]!;
-      final width = (0.7 + l.weight * 0.9).clamp(0.7, 4.0);
-      canvas.drawLine(
-        a,
-        b,
-        Paint()
-          ..color = T.gold.withValues(alpha: (0.22 + l.weight * 0.12).clamp(0.22, 0.7))
-          ..strokeWidth = width
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-    for (final p in people) {
-      final at = spots[p.id]!;
-      final r = 6.0 + 3 * math.sqrt(p.mentions);
-      canvas.drawCircle(at, r, Paint()..color = T.card);
-      canvas.drawCircle(
-        at,
-        r,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4
-          ..color = T.gold.withValues(alpha: 0.85),
-      );
-      final label = TextPainter(
-        text: TextSpan(
-          text: p.name,
-          style: ts(11, weight: 500, color: T.body),
-        ),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-        ellipsis: '…',
-      )..layout(maxWidth: 150);
-      label.paint(canvas, at + Offset(-label.width / 2, r + 6));
-      final count = TextPainter(
-        text: TextSpan(
-            text: '${p.mentions}×', style: ts(9, color: T.faint)),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      count.paint(canvas, at + Offset(-count.width / 2, r + 6 + 14));
-    }
-  }
-
-  @override
-  bool shouldRepaint(_GraphPainter old) =>
-      old.people != people || old.links != links || old.spots != spots;
-}
-
-/// Sections drawn as a graph. The only honest line between two sections is a shared
-/// source: the same document feeding both. Sections that share none stand on their own.
-class _MapGraph extends StatelessWidget {
-  final GraphData data;
-  final List<int> visible;
-  final void Function(int) onOpen;
-  final VoidCallback onCards;
-  const _MapGraph(
-      {required this.data, required this.visible, required this.onOpen, required this.onCards});
-
-  List<(int, int)> get _links {
-    final byUrl = <String, List<int>>{};
-    for (final i in visible) {
-      for (final src in data.sections[i].sources) {
-        final url = src['url'] ?? '';
-        if (url.isEmpty) continue;
-        byUrl.putIfAbsent(url, () => []).add(i);
-      }
-    }
-    final out = <(int, int)>[];
-    for (final rows in byUrl.values) {
-      for (var a = 0; a < rows.length; a++) {
-        for (var b = a + 1; b < rows.length; b++) {
-          out.add((rows[a], rows[b]));
-        }
-      }
-    }
-    return out;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      final size = Size(c.maxWidth, c.maxHeight);
-      final links = _links;
-      final sorted = [...visible]
-        ..sort((a, b) => data.sections[b].claims.length.compareTo(data.sections[a].claims.length));
-      final centre = Offset(size.width / 2, size.height / 2);
-      final radius = (size.shortestSide / 2) - 92;
-      final spots = <int, Offset>{};
-      for (var i = 0; i < sorted.length; i++) {
-        final angle = -1.5708 + 2 * 3.14159265 * i / sorted.length;
-        spots[sorted[i]] = centre + Offset(math.cos(angle) * radius, math.sin(angle) * radius);
-      }
-      return Stack(children: [
-        Positioned.fill(
-          child: GestureDetector(
-            onTapUp: (d) {
-              for (final i in sorted) {
-                if ((spots[i]! - d.localPosition).distance <= 16) {
-                  onOpen(i);
-                  return;
-                }
-              }
-            },
-            child: CustomPaint(
-              painter: _MapGraphPainter(spots: spots, data: data, links: links),
-              size: size,
-            ),
-          ),
-        ),
-        Positioned(
-          left: 18,
-          top: 14,
-          child: Row(children: [
-            Text('${visible.length} sections · node size = claims', style: ts(11, color: T.faint)),
-            const SizedBox(width: 12),
-            viewChips(cards: false, onCards: onCards, onGraph: () {}),
-          ]),
-        ),
-        Positioned(
-          left: 18,
-          bottom: 16,
-          right: 18,
-          child: Text(
-            links.isEmpty
-                ? 'No two sections cite the same document, so there is nothing to join them.'
-                : 'A line means both sections cite the same document.',
-            style: ts(10, color: T.faint, height: 1.4),
-          ),
-        ),
-      ]);
-    });
-  }
-}
-
-class _MapGraphPainter extends CustomPainter {
-  final Map<int, Offset> spots;
-  final GraphData data;
-  final List<(int, int)> links;
-  _MapGraphPainter({required this.spots, required this.data, required this.links});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (final (a, b) in links) {
-      canvas.drawLine(
-        spots[a]!,
-        spots[b]!,
-        Paint()
-          ..color = T.gold.withValues(alpha: 0.35)
-          ..strokeWidth = 1.4,
-      );
-    }
-    for (final entry in spots.entries) {
-      final sec = data.sections[entry.key];
-      final at = entry.value;
-      final r = 7.0 + 2.2 * math.sqrt(sec.claims.length.toDouble());
-      canvas.drawCircle(at, r, Paint()..color = T.card);
-      canvas.drawCircle(at, r,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.3
-            ..color = T.gold.withValues(alpha: 0.8));
-      final tp = TextPainter(
-        text: TextSpan(text: sec.label, style: ts(11, weight: 500, color: T.body)),
-        textDirection: TextDirection.ltr,
-        maxLines: 2,
-        ellipsis: '…',
-      )..layout(maxWidth: 170);
-      tp.paint(canvas, at + Offset(-tp.width / 2, r + 6));
-      final cp = TextPainter(
-        text: TextSpan(text: '${sec.claims.length}', style: ts(9, color: T.faint)),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      cp.paint(canvas, at + Offset(-cp.width / 2, r + 6 + tp.height));
-    }
-  }
-
-  @override
-  bool shouldRepaint(_MapGraphPainter old) => old.spots != spots || old.links != links;
-}
-
 class _PeopleGrid extends StatelessWidget {
   final List<Person> people;
   final int total;
