@@ -64,6 +64,16 @@ Adding `?demo=1` to the address shows the invented record with a `demo data` chi
 title — the same data as the images above — so you can look around without any records of your
 own. That is how these screenshots were taken.
 
+## Share it on your network
+
+The desktop app can serve itself, so a phone or another computer in the same room can read the
+map in a browser. Open the network icon in the top bar, turn on **Serve on your network**, and
+open the link it shows.
+
+It is off by default. Only private addresses are answered, nothing can be written through it,
+and the link carries a token that is regenerated every time you start it — turning it off, or
+closing the app, ends the share immediately.
+
 ## Building from source
 
 ```bash
