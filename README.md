@@ -71,21 +71,28 @@ balance. Filter by period, month or category, or search a description.
   says so instead of implying it is current.
 - **Yours only.** The files stay on your machine. The app reads them and draws them.
 
-## Install it in a harness
+## First run sets up the skill
 
-The app is the view; the skill is what keeps the record in step with the agent that
-maintains it. One command puts both halves where a harness looks for them:
+The app is the view; the skill is what keeps the record in step with the agent that maintains
+it. On first launch the app asks three things about that skill — not about installing the app:
+
+1. **Where the record lives** — the folder holding `record.md` and `graph.json`.
+2. **Which harness keeps it** — the agent home with `skills/` and `scripts/`. The app carries
+   the skill and the builders inside itself and writes them there.
+3. **How it behaves** — build the map when the app opens, and whether to serve it on the local
+   network (off by default).
+
+It never writes a record: an empty folder is the honest starting state, and the demo data is
+not someone's life. Answers are stored in `~/.config/pistisai-mindmap/setup.json`, outside the
+record.
+
+The same thing is available without the app:
 
 ```sh
 python3 tool/install.py                      # into ~/.hermes (Hermes default)
 python3 tool/install.py --harness-dir PATH   # any harness with skills/ and scripts/
 python3 tool/install.py --dry-run            # say what would change
 ```
-
-It copies `skill/pistisai-mindmap/SKILL.md`, `tool/mindmap-graph.py` and
-`tool/mindmap-sources.py`, and creates the record directory. It never writes a record:
-an empty map is the honest starting state. Existing files are kept unless `--force`
-is given, so a re-run cannot overwrite a skill you have edited.
 
 Then build the graph from your record and open the app at it:
 
@@ -94,8 +101,8 @@ python3 ~/.hermes/scripts/mindmap-graph.py --md path/to/record.md
 PISTISAI_MINDMAP_DATA=~/.hermes/share/map pistisai-mindmap
 ```
 
-The builder writes `graph.json` **beside the record it read**, so building a sample
-can never overwrite another instance's map.
+The builder writes `graph.json` **beside the record it read**, so building a sample can never
+overwrite another instance's map.
 
 ## Downloading
 
