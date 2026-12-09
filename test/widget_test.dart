@@ -300,6 +300,31 @@ void main() {
     expect(find.text('Graph'), findsOneWidget);
   });
 
+  testWidgets('the record panel names the file once, then only lines', (tester) async {
+    final sections = [
+      SectionData('4', '4. Money', [
+        Claim('Revenue is about 14k a month.', 'demo-record.md:46', 0),
+        Claim('Fixed costs are 2.7k a month.', 'demo-record.md:47', 0),
+      ], const [], lens: 'budget'),
+    ];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: BudgetLens(tx: const [], recordSections: sections)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('demo-record.md · ·N is a line in it'), findsOneWidget);
+    expect(find.text('·46'), findsOneWidget);
+    expect(find.text('·47'), findsOneWidget);
+    // the filename must not appear again beside each claim
+    expect(find.textContaining('demo-record.md:46'), findsNothing);
+  });
+
+  test('a source is shown as its line, not as the filename over and over', () {
+    expect(lineRef('christopher-mindmap.md:91'), '·91');
+    expect(lineRef('record.md:7'), '·7');
+    expect(lineRef(''), '');
+    expect(lineRef('file.md'), 'file.md');
+  });
+
   testWidgets('the top bar switches between personal and work', (tester) async {
     String? picked;
     await tester.pumpWidget(MaterialApp(

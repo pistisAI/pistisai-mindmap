@@ -415,6 +415,17 @@ class GraphData {
 
 String profileLabel(String p) => p == 'business' ? 'Work' : 'Personal';
 
+/// A claim's source, as short as it can be while staying checkable: the line number.
+/// The file is named once per panel instead of once per claim — forty repeats of the
+/// same filename is a wall, not provenance.
+String lineRef(String source) {
+  if (source.isEmpty) return '';
+  final parts = source.split(':');
+  final name = parts.first.split('/').last;
+  if (parts.length < 2 || parts.last.trim().isEmpty) return name;
+  return '·${parts.last.trim()}';
+}
+
 String money(num v, {int dec = 2}) {
   final neg = v < 0;
   final s = v.abs().toStringAsFixed(dec);
@@ -2341,7 +2352,7 @@ class _PersonPage extends StatelessWidget {
                     ),
                     Expanded(child: Text(c.text, style: ts(12, color: T.body, height: 1.45))),
                     const SizedBox(width: 8),
-                    Text(c.source.split('/').last, style: ts(9, color: T.faint)),
+                    Text(lineRef(c.source), style: ts(9, color: T.faint)),
                   ]),
                 ),
             ],
@@ -2690,7 +2701,19 @@ class _RecordPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Panel(
       title: 'WHAT THE RECORD SAYS',
-      note: sections.length == 1 ? sections.single.label : '${sections.length} sections',
+      // the file is named once here; each claim then carries only its line
+      note: () {
+        for (final sec in sections) {
+          for (final c in sec.claims) {
+            if (c.source.contains(':')) {
+              return '${c.source.split(':').first.split('/').last} · ·N is a line in it';
+            }
+          }
+        }
+        return sections.isEmpty
+            ? ''
+            : (sections.length == 1 ? sections.single.label : '${sections.length} sections');
+      }(),
       children: [
         for (final s in sections) ...[
           Padding(
@@ -2711,7 +2734,7 @@ class _RecordPanel extends StatelessWidget {
                   Expanded(child: Text(c.text, style: ts(12, color: T.body, height: 1.45))),
                   const SizedBox(width: 8),
                   if (c.source.isNotEmpty)
-                    Text(c.source.split('/').last, style: ts(9, color: T.faint)),
+                    Text(lineRef(c.source), style: ts(9, color: T.faint)),
                 ],
               ),
             ),
