@@ -165,29 +165,42 @@ jobs:
           name: windows
           path: ${{ env.APP }}-windows-*.zip
 
-  macos:
-    name: macOS
+  apple:
+    name: macOS + iOS
     needs: prepare
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: {ref: "${{ needs.prepare.outputs.sha }}"}
       - uses: subosito/flutter-action@v2
         with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
       - run: flutter pub get
-      - run: flutter build macos --release
-      - name: Package
+      # One runner for both Apple builds: two macOS jobs queue against the same
+      # runner pool and the second can be cancelled before it is ever assigned.
+      - name: Build macOS
+        run: flutter build macos --release
+      - name: Package macOS
         env: {VERSION: "${{ needs.prepare.outputs.version }}"}
         run: |
           set -euo pipefail
           cd build/macos/Build/Products/Release
           zip -qry -y "$GITHUB_WORKSPACE/$APP-macos-${VERSION}-x64.zip" *.app
-          ls -lh "$GITHUB_WORKSPACE/$APP-macos-${VERSION}-x64.zip"
+      - name: Build iOS (unsigned)
+        run: flutter build ios --release --no-codesign
+      - name: Package iOS
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          set -euo pipefail
+          cd build/ios/iphoneos
+          zip -qry "$GITHUB_WORKSPACE/$APP-ios-${VERSION}.zip" Runner.app
+          ls -lh "$GITHUB_WORKSPACE/$APP-macos-"*.zip "$GITHUB_WORKSPACE/$APP-ios-"*.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: macos
-          path: ${{ env.APP }}-macos-*.zip
+          name: apple
+          path: |
+            ${{ env.APP }}-macos-*.zip
+            ${{ env.APP }}-ios-*.zip
 
   android:
     name: Android
@@ -240,7 +253,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: [prepare, web, linux, windows, macos, android, ios]
+    needs: [prepare, web, linux, windows, apple, android]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
