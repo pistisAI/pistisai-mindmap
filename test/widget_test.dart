@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pistisai_mindmap/main.dart';
@@ -27,10 +29,14 @@ GraphData fake() {
 }
 
 void main() {
-  test('no graph.json beside the app is an empty state, never the invented record', () async {
-    // The test runs from the repository root, which has data/graph.sample.json
-    // but no graph.json: this is exactly the fresh-install case.
-    await expectLater(GraphData.load(), throwsA(isA<NoRecordFound>()));
+  test('no graph.json is an empty state, never the invented record', () async {
+    // Explicit, non-existent path: hermetic even on a machine that has a
+    // compiled map in ~/.hermes/share/map.
+    final missing = Directory.systemTemp.uri.resolve('mindmap-missing-graph.json');
+    await expectLater(
+      GraphData.load(record: missing),
+      throwsA(isA<NoRecordFound>()),
+    );
   });
 
   testWidgets('sidebar rows drive the map: tapping marks the section active', (tester) async {

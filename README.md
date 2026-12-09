@@ -55,8 +55,13 @@ balance. Filter by period, month or category, or search a description.
 ## Downloading
 
 Every release is built by CI and published under
-[Releases](https://github.com/pistisAI/pistisai-mindmap/releases): web (zip), Linux x64,
-Windows x64 portable, macOS x64, Android APK and iOS (unsigned), with `SHA256SUMS` beside them.
+[Releases](https://github.com/pistisAI/pistisai-mindmap/releases): web (zip), Linux x64
+(AppImage and a portable tarball), Windows x64 portable, macOS x64, Android APK and iOS
+(unsigned), with `SHA256SUMS` beside them.
+
+The desktop build looks for the record in this order: `PISTISAI_MINDMAP_DATA` if set, then a
+`graph.json` in the folder it is started from, then the map the agent compiles on this machine
+(`~/.hermes/share/map`). With none of those it says "No record yet" rather than inventing one.
 
 Mindmap is in development, so expect rough edges.
 

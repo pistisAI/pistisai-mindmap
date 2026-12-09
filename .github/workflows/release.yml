@@ -155,12 +155,36 @@ jobs:
           tar -czf "$APP-linux-${VERSION}-x64.tar.gz" -C "$STAGE" "$APP"
           sha256sum "$APP-linux-${VERSION}-x64.tar.gz" > "$APP-linux-${VERSION}-x64.tar.gz.sha256"
           ls -lh "$APP-linux-${VERSION}-x64.tar.gz"*
+      - name: Build AppImage
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          set -euo pipefail
+          APPDIR="$(mktemp -d)/$APP.AppDir"
+          mkdir -p "$APPDIR/usr/bin"
+          cp -r build/linux/x64/release/bundle/. "$APPDIR/usr/bin/"
+          cp -r build/web "$APPDIR/usr/bin/webapp"
+          cp web/icons/Icon-512.png "$APPDIR/$APP.png"
+          printf '[Desktop Entry]\nName=Mindmap\nExec=%s\nIcon=%s\nType=Application\nCategories=Office;Utility;\nTerminal=false\n' \
+            "$APP" "$APP" > "$APPDIR/$APP.desktop"
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/%s" "$@"\n' \
+            "$APP" > "$APPDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
+          curl -sSL -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          ARCH=x86_64 /tmp/appimagetool --appimage-extract-and-run \
+            "$APPDIR" "$APP-linux-${VERSION}-x86_64.AppImage"
+          sha256sum "$APP-linux-${VERSION}-x86_64.AppImage" \
+            > "$APP-linux-${VERSION}-x86_64.AppImage.sha256"
+          ls -lh "$APP"-linux-"$VERSION"-x86_64.AppImage*
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           path: |
             ${{ env.APP }}-linux-*.tar.gz
             ${{ env.APP }}-linux-*.tar.gz.sha256
+            ${{ env.APP }}-linux-*.AppImage
+            ${{ env.APP }}-linux-*.AppImage.sha256
 
   windows:
     name: Windows
@@ -276,7 +300,10 @@ jobs:
           set -euo pipefail
           missing=0
           for f in "$APP-web-${VERSION}.zip" "$APP-linux-${VERSION}-x64.tar.gz" \
-                   "$APP-linux-${VERSION}-x64.tar.gz.sha256" "$APP-windows-${VERSION}-x64-portable.zip" \
+                   "$APP-linux-${VERSION}-x64.tar.gz.sha256" \
+                   "$APP-linux-${VERSION}-x86_64.AppImage" \
+                   "$APP-linux-${VERSION}-x86_64.AppImage.sha256" \
+                   "$APP-windows-${VERSION}-x64-portable.zip" \
                    "$APP-macos-${VERSION}-x64.zip" "$APP-android-${VERSION}.apk" \
                    "$APP-ios-${VERSION}.zip"; do
             if [ -f "assets/$f" ]; then echo "ok   $f"; else echo "::error::missing asset $f"; missing=1; fi
@@ -302,7 +329,8 @@ jobs:
             echo "| Platform | File |"
             echo "|---|---|"
             echo "| Web | \`$APP-web-${VERSION}.zip\` |"
-            echo "| Linux x64 | \`$APP-linux-${VERSION}-x64.tar.gz\` |"
+            echo "| Linux x64 | \`$APP-linux-${VERSION}-x86_64.AppImage\` |"
+            echo "| Linux x64 (portable) | \`$APP-linux-${VERSION}-x64.tar.gz\` |"
             echo "| Windows x64 | \`$APP-windows-${VERSION}-x64-portable.zip\` |"
             echo "| macOS x64 | \`$APP-macos-${VERSION}-x64.zip\` |"
             echo "| Android | \`$APP-android-${VERSION}.apk\` |"
@@ -357,4 +385,4 @@ jobs:
             --jq '"draft=\(.isDraft) assets=\(.assets|length)", (.assets[].name)'
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '[.assets[].name] | map(select(test("-'"$VERSION"'"))) | length' \
-            | grep -qx 7 || { echo "::error::a versioned asset is missing"; exit 1; }
+            | grep -qx 9 || { echo "::error::a versioned asset is missing"; exit 1; }
