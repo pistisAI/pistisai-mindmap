@@ -117,12 +117,19 @@ version the app is developed with (3.47.9): stable 3.50 deprecates
 
 ## Releases
 
-`.github/workflows/release.yml` cuts a release the way the main PistisAI app does:
+Two workflows, the same division pistisai-app uses: a gate that keeps versions sane, and a
+release that builds and publishes.
 
-- **Tag `vX.Y.Z`** — the tag must equal `version:` in `pubspec.yaml`, or the run stops before
+**`version-check.yml`** runs on every PR and on master: `version:` must be `X.Y.Z+B` and must not
+be behind the newest `v*` tag.
+
+**`release.yml`** cuts the release:
+
+- **`workflow_dispatch` on master** with `bump: patch|minor|major` (or an explicit `version`) —
+  writes `version: X.Y.Z+B` into `pubspec.yaml`, commits it, tags `vX.Y.Z+B`, and releases that
+  commit. B is the previous B plus one, so it never decreases.
+- **Tag `vX.Y.Z+B`** — the `X.Y.Z` half must equal `pubspec.yaml`, or the run stops before
   building anything.
-- **`workflow_dispatch` on master with a version** — writes `version: X.Y.Z+<run number>` into
-  `pubspec.yaml`, commits it, tags `vX.Y.Z`, and releases that commit.
 
 Each platform job produces a versioned asset — `pistisai-mindmap-web-X.Y.Z.zip`,
 `-linux-X.Y.Z-x64.tar.gz` (+ `.sha256`), `-windows-X.Y.Z-x64-portable.zip`,
@@ -131,8 +138,15 @@ publish if any one of them is missing. It then writes `SHA256SUMS`, creates the 
 draft, uploads, publishes it, and verifies the published asset count and that every versioned
 filename is present.
 
+The desktop jobs build the web bundle and place it in the artifact as `webapp/`, which is what
+the in-app server serves.
+
 To cut one:
 
 ```bash
-gh workflow run release.yml -f version=0.2.0
+gh workflow run release.yml -f bump=minor      # or -f version=0.3.0
 ```
+
+Tag-triggered runs are deliberately not chained from the dispatch (a tag pushed with
+`GITHUB_TOKEN` starts no workflow); the same run bumps, tags and builds, so the chain needs no
+App token.

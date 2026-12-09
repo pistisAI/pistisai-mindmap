@@ -1,0 +1,39 @@
+name: version-check
+
+# The gate pistisai-app has and this repo lacked: a version that is well formed,
+# and never behind the newest release tag. Runs on every PR and on master, before
+# a release is cut from it.
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  version:
+    name: Version is releasable
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: pubspec version is well formed and not behind the latest tag
+        run: |
+          set -euo pipefail
+          V="$(sed -n 's/^version: *//p' pubspec.yaml)"
+          echo "pubspec: $V"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]] || {
+            echo "::error::version must look like 1.2.3+4 (got '$V')"; exit 1; }
+
+          BASE="${V%%+*}"
+          LATEST="$(git tag -l 'v*' --sort=-v:refname | head -1)"
+          echo "latest tag: ${LATEST:-none}"
+          if [ -n "$LATEST" ]; then
+            LATEST_BASE="${LATEST#v}"; LATEST_BASE="${LATEST_BASE%%+*}"
+            LOWER="$(printf '%s\n%s\n' "$LATEST_BASE" "$BASE" | sort -V | head -1)"
+            if [ "$LOWER" != "$LATEST_BASE" ]; then
+              echo "::error::pubspec $BASE is behind the latest release tag $LATEST"
+              exit 1
+            fi
+          fi
