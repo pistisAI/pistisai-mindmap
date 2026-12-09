@@ -30,6 +30,24 @@ document; everything else is personal. The top bar switches between **Personal**
 the sidebar and the cards follow, and a claim never appears on the wrong side. `?profile=business`
 in the URL opens a profile directly — useful for a shared link or a bookmark.
 
+## Drawing people like a map, not a list
+
+The People page is built the way Hindsight draws its own graph, because that design is honest:
+an entity carries a **count** and **two dates**, and an edge between two entities says only that
+they appeared together, with the number of times and the claims that prove it.
+
+- **Count and dates.** "named 12 times · last mentioned 2026-12-04" — both counted from the
+  claims that name the person, never estimated.
+- **Lines between people.** One claim naming two people becomes one weighted line, and the page
+  shows the shared claims when you open it. Dashed: inferred from co-occurrence. The page says so
+  in words, so nobody mistakes presence for a relationship.
+- **The keeper's line.** If the record declares `<!-- agent: Zoid -->` and
+  `<!-- agent keeps: 9, 10 -->`, the app marks those sections with a thin gold edge and names the
+  keeper in the sidebar. No marker, no keeper: the app does not assume who is holding the record.
+
+The full design — including what is deliberately *not* drawn — is in
+[`docs/DESIGN-cartography.md`](docs/DESIGN-cartography.md).
+
 ## People, one page each
 
 The People tab lists everyone the record names at the head of a line — `**Name** — role` — and

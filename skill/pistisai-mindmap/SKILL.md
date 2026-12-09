@@ -110,6 +110,37 @@ nobody stays on the map.
 Corrections never happen in the view. The owner says what is wrong in conversation, and the
 agent rewrites the document that owns the fact; the next build carries it.
 
+## Markers the builder reads
+
+Markers are comments in the record; they change how the map is drawn, never what it claims.
+
+| marker | on | effect |
+|---|---|---|
+| `<!-- profile: business -->` | a section | the section belongs to that profile |
+| `<!-- lens: budget -->` | a section | drawn by the budget tab, not as a map card |
+| `<!-- as-of: 2026-12-08 -->` | a section | dates that section's claims; people's first/last mention come from it |
+| `<!-- agent: Zoid -->` | anywhere once | names the reader who keeps parts of the record |
+| `<!-- agent keeps: 9, 10 -->` | with the agent marker | those section numbers wear the keeper's edge |
+
+Dates are never parsed out of prose. If the record does not say `as-of`, the claim has no date and
+nothing is guessed.
+
+## People, and the lines between them
+
+A person is named by a `**Name** — role` bullet. Their *count* is how many claims name them,
+and their two dates come from those claims' sections — the bullet that introduces them does not
+count as a mention of them.
+
+When one claim names two people, the builder adds one `co_mentions` edge for the pair, weighted
+by how many claims named both, and it keeps the claim ids so the line can be checked. That is
+Hindsight's `cooccurrence` under a name that says what it is: the record states they were
+mentioned together, not what they are to each other. Never add a relation vocabulary
+(`owes`, `works_with`) — the record does not state those, and inventing them makes the whole
+map untrustworthy.
+
+The agent's line is the same discipline: declared by `<!-- agent: … -->`, never inferred. No
+marker, no keeper — the app must not assume whoever is reading is the one holding the record.
+
 ## Install
 
 `python3 tool/install.py` copies this skill and the two builders into a harness

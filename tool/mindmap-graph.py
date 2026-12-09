@@ -43,6 +43,11 @@ BOLD = re.compile(r"\*\*(.+?)\*\*")
 LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 PROFILE = re.compile(r"<!--\s*profile:\s*(personal|business)\s*-->", re.I)
 LENS = re.compile(r"<!--\s*lens:\s*(map|budget|people)\s*-->", re.I)
+# The reader who maintains the record, declared rather than assumed.
+AGENT = re.compile(r"<!--\s*agent:\s*([^\n>]+?)-->", re.I)
+AGENT_KEEPS = re.compile(r"<!--\s*agent\s+keeps:\s*([^\n>]+?)-->", re.I)
+# `<!-- as-of: 2026-12-08 -->` dates a section; claims inherit it. No prose dates parsed.
+AS_OF = re.compile(r"<!--\s*as-of:\s*(\d{4}-\d{2}-\d{2})\s*-->", re.I)
 
 # A section whose title is about money belongs to the budget tab.
 MONEY_TITLE = re.compile(r"^(?:\d+[A-Z]?\.\s*)?(?:money|finances?|budget|argent|comptes?)\b", re.I)
@@ -133,11 +138,15 @@ def parse(path):
         if lm and cur is not None:
             cur["lens"] = lm.group(1).lower()
             continue
+        am = AS_OF.match(s)
+        if am and cur is not None:
+            cur["as_of"] = am.group(1)
+            continue
         if s.startswith("## "):
             title = re.sub(r"^##\s*", "", s)
             n = title.split(".")[0].strip()
             cur = {"id": f"s{len(sections)}", "n": n, "title": title, "items": [],
-                   "line": i, "profile": "personal", "lens": "map"}
+                   "line": i, "profile": "personal", "lens": "map", "as_of": None}
             if MONEY_TITLE.match(title):
                 cur["lens"] = "budget"
             sections.append(cur)
@@ -175,13 +184,13 @@ def parse(path):
     nodes, edges = [], []
     for sec in sections:
         nodes.append({"id": sec["id"], "type": "section", "label": sec["title"],
-                      "source": f"christopher-mindmap.md:{sec['line']}", "as_of": None,
+                      "source": f"{os.path.basename(path)}:{sec['line']}", "as_of": sec.get("as_of"),
                       "profile": sec.get("profile", "personal")})
         for j, it in enumerate(sec["items"]):
             nid = f"{sec['id']}i{j}"
             nodes.append({"id": nid, "type": "claim", "label": it["text"][:160],
-                          "detail": it["text"], "source": f"christopher-mindmap.md:{it['line']}",
-                          "as_of": None, "depth": it["depth"],
+                          "detail": it["text"], "source": f"{os.path.basename(path)}:{it['line']}",
+                          "as_of": sec.get("as_of"), "depth": it["depth"],
                           "profile": sec.get("profile", "personal")})
             edges.append({"from": nid, "type": "about", "to": sec["id"], "source": f"line {it['line']}"})
     return meta, sections, nodes, edges
@@ -228,6 +237,9 @@ def people_from(sections, nodes, edges):
         for nid, node in by_id.items():
             if node["type"] != "claim":
                 continue
+            # the bullet that introduces a person is not a mention of them
+            if (node.get("source") or "").endswith(f":{rec['line']}"):
+                continue
             if pat.search(node.get("detail") or node["label"]):
                 rec["claim_ids"].append(nid)
                 edges.append({"from": nid, "type": "mentions", "to": rec["id"],
@@ -236,7 +248,64 @@ def people_from(sections, nodes, edges):
             sec_id = by_id[nid]["id"].split("i")[0]
             if sec_id not in rec["sections"]:
                 rec["sections"].append(sec_id)
+        # a count and two dates, the way an entity carries mention_count and first/last seen
+        rec["mentions"] = len(rec["claim_ids"])
+        stamps = sorted(by_id[nid].get("as_of") for nid in rec["claim_ids"] if by_id[nid].get("as_of"))
+        rec["first_seen"] = stamps[0] if stamps else None
+        rec["last_seen"] = stamps[-1] if stamps else None
+
+    # Two people named in one claim were named together: weight is how many times,
+    # and the claim ids are the "why", so the line can be checked instead of trusted.
+    pair_claims = {}
+    for rec in order:
+        for nid in rec["claim_ids"]:
+            pair_claims.setdefault(nid, []).append(rec["id"])
+    pairs = {}
+    for nid, ids in pair_claims.items():
+        if len(ids) < 2:
+            continue
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                key = tuple(sorted((ids[i], ids[j])))
+                entry = pairs.setdefault(key, {"claims": [], "stamps": []})
+                entry["claims"].append(nid)
+                stamp = by_id[nid].get("as_of")
+                if stamp:
+                    entry["stamps"].append(stamp)
+    for (a, b), entry in sorted(pairs.items()):
+        edges.append({"from": a, "to": b, "type": "co_mentions", "weight": len(entry["claims"]),
+                      "claims": entry["claims"],
+                      "last_cooccurred": max(entry["stamps"]) if entry["stamps"] else None,
+                      "confidence": "inferred"})
     return order
+
+
+def agent_from(md_text, md_path, sections, nodes, edges):
+    """The agent's line is declared in the record, never inferred from it.
+
+    `<!-- agent: Zoid -->` names the reader who maintains the record; `<!-- agent keeps: 9, 10 -->`
+    says which sections are theirs to hold. Without the first marker there is no node, because
+    assuming the reader is the keeper would be a guess about someone's arrangements.
+    """
+    m = AGENT.search(md_text)
+    if not m:
+        return None
+    keeps_n = []
+    keeps_prose = AGENT_KEEPS.search(md_text)
+    if keeps_prose:
+        for tok in keeps_prose.group(1).split(","):
+            tok = tok.strip().lstrip("§#")
+            if tok and tok not in keeps_n:
+                keeps_n.append(tok)
+    by_number = {sec["n"]: sec["id"] for sec in sections}
+    for n in keeps_n:
+        sid = by_number.get(n)
+        if sid:
+            edges.append({"from": "a0", "type": "keeps", "to": sid, "confidence": "stated"})
+    rec = {"id": "a0", "name": m.group(1).strip(), "keeps": keeps_n}
+    nodes.append({"id": "a0", "type": "agent", "label": rec["name"], "detail": rec["name"],
+                  "source": os.path.basename(md_path), "as_of": None, "depth": 0})
+    return rec
 
 
 def main(argv=None):
@@ -254,9 +323,10 @@ def main(argv=None):
     md = open(md_path, encoding="utf-8").read()
     meta, sections, nodes, edges = parse(md_path)
     people = people_from(sections, nodes, edges)
+    agent = agent_from(md, md_path, sections, nodes, edges)
     for rec in people:
         nodes.append({"id": rec["id"], "type": "person", "label": rec["name"],
-                      "detail": rec["role"], "source": f"christopher-mindmap.md:{rec['line']}",
+                      "detail": rec["role"], "source": f"{os.path.basename(md_path)}:{rec['line']}",
                       "as_of": None, "profile": rec["profile"], "confidence": "inferred",
                       "aliases": rec["aliases"]})
     tx = {}
@@ -273,7 +343,10 @@ def main(argv=None):
                       "sources": s.get("sources", [])} for s in sections],
         "people": [{"id": r["id"], "name": r["name"], "aliases": r["aliases"], "role": r["role"],
                     "profile": r["profile"], "line": r["line"], "claim_ids": r["claim_ids"],
-                    "sections": r["sections"]} for r in people],
+                    "sections": r["sections"], "mentions": r.get("mentions", len(r["claim_ids"])),
+                    "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen")}
+                   for r in people],
+        "agent": agent,
         "nodes": nodes,
         "edges": edges,
         "budget": {k: tx.get(k) for k in ("first", "last", "count", "tx")} if tx else None,
