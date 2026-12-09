@@ -30,6 +30,18 @@ document; everything else is personal. The top bar switches between **Personal**
 the sidebar and the cards follow, and a claim never appears on the wrong side. `?profile=business`
 in the URL opens a profile directly — useful for a shared link or a bookmark.
 
+## People, one page each
+
+The People tab lists everyone the record names at the head of a line — `**Name** — role` — and
+gives each of them a page: their role as the record states it, then every claim that names them,
+grouped by section and carrying its own source line. Nothing is typed into the app: the names come
+from the record, and a person appears because the record introduced them. A person with no claims
+is not shown, and a claim that names nobody stays on the map.
+
+What the app may and may not write: it never edits the record. Quick corrections (recategorise or
+rename a transaction, a sorting rule) are recorded as intent — the agent applies them to the
+document that owns the fact, and the map follows on the next build.
+
 ## Read the record behind a sentence
 
 Nothing on the map is a guess the app made on its own. Every line came from a document, and

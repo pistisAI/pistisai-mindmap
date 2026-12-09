@@ -184,6 +184,21 @@ class Tx {
   Tx(this.d, this.m, this.desc, this.sub, this.amt, this.bal, this.cat);
 }
 
+class Person {
+  final String id;
+  final String name;
+  final String role;
+  final String profile;
+  final List<String> aliases;
+  final List<String> claimIds;
+  final List<String> sectionIds;
+  final int line;
+  Person(this.id, this.name, this.role, this.profile, this.aliases, this.claimIds,
+      this.sectionIds, this.line);
+
+  String get shortRole => role.isEmpty ? 'from the record' : role;
+}
+
 class NoRecordFound implements Exception {
   const NoRecordFound();
   @override
@@ -197,6 +212,7 @@ class GraphData {
   final List<SectionData> sections;
   final List<Tx> tx;
   final int claimCount;
+  final List<Person> people;
   bool isDemo = false;
 
   /// The profiles present in the record, in document order: usually
@@ -215,7 +231,25 @@ class GraphData {
   List<SectionData> inLens(String lens) =>
       [for (final s in sections) if (s.lens == lens) s];
 
-  GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount);
+  GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount,
+      {this.people = const []});
+
+  /// `s2i5` is the sixth claim of the third section: the builder names them by
+  /// position, so the id is enough to find both the claim and its section.
+  Claim? claimById(String id) {
+    final m = RegExp(r'^s(\d+)i(\d+)$').firstMatch(id);
+    if (m == null) return null;
+    final s = int.parse(m.group(1)!), i = int.parse(m.group(2)!);
+    if (s >= sections.length || i >= sections[s].claims.length) return null;
+    return sections[s].claims[i];
+  }
+
+  SectionData? sectionById(String id) {
+    final m = RegExp(r'^s(\d+)$').firstMatch(id);
+    if (m == null) return null;
+    final s = int.parse(m.group(1)!);
+    return s < sections.length ? sections[s] : null;
+  }
 
   static Uri get _liveUri => recordUri('graph.json') ?? Uri.base.resolve('graph.json');
 
@@ -286,6 +320,19 @@ class GraphData {
       sections,
       tx,
       nodes.where((n) => n['type'] == 'claim').length,
+      people: [
+        for (final raw in (j['people'] as List? ?? const []).cast<Map<String, dynamic>>())
+          Person(
+            raw['id'].toString(),
+            raw['name'].toString(),
+            (raw['role'] ?? '').toString(),
+            (raw['profile'] ?? 'personal').toString(),
+            [for (final a in (raw['aliases'] as List? ?? const [])) a.toString()],
+            [for (final c in (raw['claim_ids'] as List? ?? const [])) c.toString()],
+            [for (final s in (raw['sections'] as List? ?? const [])) s.toString()],
+            (raw['line'] as num?)?.toInt() ?? 0,
+          ),
+      ],
     )..isDemo = demo;
   }
 }
@@ -382,7 +429,11 @@ class _ShellState extends State<Shell> {
     SourceDoc.load(demo: _demo).then((v) {
       if (mounted) setState(() => _sources = v);
     });
-    if (Uri.base.queryParameters['tab'] == 'budget') _tab = 1;
+    if (Uri.base.queryParameters['tab'] == 'budget') {
+      _tab = 2;
+    } else if (Uri.base.queryParameters['tab'] == 'people') {
+      _tab = 1;
+    }
     final wantProfile = Uri.base.queryParameters['profile'];
     if (wantProfile != null && wantProfile.isNotEmpty) _profile = wantProfile;
     if (!_demo) _poll = Timer.periodic(const Duration(seconds: 30), (_) => _checkVersion());
@@ -494,6 +545,7 @@ class _ShellState extends State<Shell> {
                         data: g,
                         profile: profile,
                         sources: _sources),
+                    PeopleLens(data: g, profile: profile),
                     BudgetLens(
                         tx: g.tx,
                         recordSections: [
@@ -601,14 +653,24 @@ class TopBar extends StatelessWidget {
           ],
           const Spacer(),
           if (profiles.length > 1) ...[
-            Segmented(
-              labels: [for (final p in profiles) profileLabel(p)],
-              index: profiles.indexOf(profile).clamp(0, profiles.length - 1),
-              onChanged: (i) => onProfile(profiles[i]),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Segmented(
+                  labels: [for (final p in profiles) profileLabel(p)],
+                  index: profiles.indexOf(profile).clamp(0, profiles.length - 1),
+                  onChanged: (i) => onProfile(profiles[i]),
+                ),
+              ),
             ),
             const SizedBox(width: 10),
           ],
-          Segmented(labels: const ['Map', 'Budget'], index: tab, onChanged: onTab),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Segmented(labels: const ['Map', 'People', 'Budget'], index: tab, onChanged: onTab),
+            ),
+          ),
           const Spacer(),
           if (sharing) ...[
             Container(
@@ -1322,6 +1384,278 @@ class SectionBlock extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+// ── people lens ─────────────────────────────────────────────────────────────
+/// One page per person, built only from claims that name them. The record gives
+/// the name and the role; every line under it is a claim with its own source.
+class PeopleLens extends StatefulWidget {
+  final GraphData data;
+  final String profile;
+  const PeopleLens({super.key, required this.data, required this.profile});
+  @override
+  State<PeopleLens> createState() => _PeopleLensState();
+}
+
+class _PeopleLensState extends State<PeopleLens> {
+  String _q = '';
+  String? _open;
+
+  @override
+  void initState() {
+    super.initState();
+    final want = Uri.base.queryParameters['person'];
+    if (want != null && want.isNotEmpty) _open = want;
+  }
+
+  List<Person> get _people => [
+        for (final p in widget.data.people)
+          if (p.profile == widget.profile) p
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final all = _people;
+    final q = _q.toLowerCase();
+    final shown = [
+      for (final p in all)
+        if (q.isEmpty ||
+            p.name.toLowerCase().contains(q) ||
+            p.role.toLowerCase().contains(q) ||
+            p.aliases.any((a) => a.toLowerCase().contains(q)))
+          p
+    ];
+    final selected = all.where((p) => p.id == _open).firstOrNull;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: 230,
+          child: Container(
+            color: T.card,
+            padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  onChanged: (v) => setState(() => _q = v),
+                  style: ts(12.5, color: T.ink),
+                  cursorHeight: 14,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: true,
+                    fillColor: T.bg,
+                    hintText: 'Filter',
+                    hintStyle: ts(12.5, color: T.faint),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 14, color: T.faint),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 0),
+                    contentPadding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.line2)),
+                    enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.line2)),
+                    focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.gold)),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Text('PEOPLE', style: ts(10, weight: 600, color: T.faint, track: 0.7)),
+                  const Spacer(),
+                  Text('${shown.length} of ${all.length}', style: ts(9.5, color: T.gold)),
+                ]),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: shown.length,
+                    itemBuilder: (_, i) {
+                      final p = shown[i];
+                      final on = p.id == _open;
+                      return InkWell(
+                        onTap: () => setState(() => _open = on ? null : p.id),
+                        borderRadius: BorderRadius.circular(5),
+                        child: Container(
+                          padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
+                          margin: const EdgeInsets.symmetric(vertical: 1),
+                          decoration: BoxDecoration(
+                            color: on ? T.surface : Colors.transparent,
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Row(children: [
+                            Expanded(
+                              child: Text(p.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: ts(12, color: on ? T.ink : T.body,
+                                      weight: on ? 500 : 400)),
+                            ),
+                            Text('${p.claimIds.length}', style: ts(9.5, color: T.faint)),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Container(width: 1, color: T.line),
+        Expanded(
+          child: selected == null
+              ? (all.isEmpty
+                  ? Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.people_outline, size: 22, color: T.faint),
+                        const SizedBox(height: 10),
+                        Text('No people in this profile yet', style: ts(13, color: T.muted)),
+                        const SizedBox(height: 4),
+                        Text('A person appears when the record names one at the head of a line.',
+                            style: ts(11.5, color: T.faint)),
+                      ]),
+                    )
+                  : _PeopleGrid(people: shown, total: all.length, onOpen: (id) => setState(() => _open = id)))
+              : _PersonPage(data: widget.data, person: selected, onBack: () => setState(() => _open = null)),
+        ),
+      ],
+    );
+  }
+}
+
+class _PeopleGrid extends StatelessWidget {
+  final List<Person> people;
+  final int total;
+  final void Function(String) onOpen;
+  const _PeopleGrid({required this.people, required this.total, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    if (people.isEmpty) {
+      return Center(child: Text('Nothing matches that filter', style: ts(12.5, color: T.muted)));
+    }
+    return LayoutBuilder(builder: (context, c) {
+      final cols = c.maxWidth > 1180 ? 3 : (c.maxWidth > 780 ? 2 : 1);
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 48),
+        children: [
+          Text('$total people named in the record', style: ts(11, color: T.faint)),
+          const SizedBox(height: 10),
+          _Masonry(
+            columns: cols,
+            gap: 12,
+            children: [
+              for (final p in people)
+                InkWell(
+                  onTap: () => onOpen(p.id),
+                  borderRadius: BorderRadius.circular(T.rS),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                    decoration: BoxDecoration(
+                      color: T.card,
+                      border: Border.all(color: T.line),
+                      borderRadius: BorderRadius.circular(T.rS),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        Expanded(child: Text(p.name, style: ts(13, weight: 600, color: T.gold))),
+                        Text('${p.claimIds.length} ${p.claimIds.length == 1 ? 'claim' : 'claims'}',
+                            style: ts(9.5, color: T.faint)),
+                      ]),
+                      const SizedBox(height: 6),
+                      Text(p.shortRole, style: ts(11.5, color: T.body, height: 1.4)),
+                      const SizedBox(height: 6),
+                      Text('open page →', style: ts(10, color: T.muted)),
+                    ]),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      );
+    });
+  }
+}
+
+class _PersonPage extends StatelessWidget {
+  final GraphData data;
+  final Person person;
+  final VoidCallback onBack;
+  const _PersonPage({required this.data, required this.person, required this.onBack});
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = <String, List<Claim>>{};
+    for (final id in person.claimIds) {
+      final claim = data.claimById(id);
+      final sec = data.sectionById(id.replaceAll(RegExp(r'i\d+$'), ''));
+      if (claim == null || sec == null) continue;
+      groups.putIfAbsent(sec.title, () => []).add(claim);
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 48),
+      children: [
+        Row(children: [
+          InkWell(
+            onTap: onBack,
+            child: Text('← People', style: ts(11.5, color: T.muted)),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          decoration: BoxDecoration(
+            color: T.card,
+            border: Border.all(color: T.gold.withValues(alpha: 0.45)),
+            borderRadius: BorderRadius.circular(T.rS),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(person.name, style: ts(19, weight: 600, color: T.ink)),
+            if (person.aliases.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text('also: ${person.aliases.join(' · ')}', style: ts(11, color: T.muted)),
+            ],
+            const SizedBox(height: 6),
+            Text(person.shortRole, style: ts(12, color: T.body, height: 1.45)),
+            const SizedBox(height: 8),
+            Row(children: [
+              Text('read from ${data.meta['title'] ?? 'the record'}', style: ts(9.5, color: T.faint)),
+              const SizedBox(width: 10),
+              Text('line ${person.line}', style: ts(9.5, color: T.faint)),
+              const SizedBox(width: 10),
+              Text('${person.claimIds.length} claims · ${groups.length} sections',
+                  style: ts(9.5, color: T.faint)),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        for (final entry in groups.entries) ...[
+          _Panel(
+            title: entry.key.toUpperCase(),
+            note: '${entry.value.length} ${entry.value.length == 1 ? 'claim' : 'claims'}',
+            children: [
+              for (final c in entry.value)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5, right: 7),
+                      child: Container(width: 3, height: 3, color: T.gold),
+                    ),
+                    Expanded(child: Text(c.text, style: ts(12, color: T.body, height: 1.45))),
+                    const SizedBox(width: 8),
+                    Text(c.source.split('/').last, style: ts(9, color: T.faint)),
+                  ]),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+        Text('Every line here is a claim naming ${person.name.split(' ').first}; each carries its own source.',
+            style: ts(10.5, color: T.faint)),
+      ],
     );
   }
 }
