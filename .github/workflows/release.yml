@@ -73,11 +73,12 @@ jobs:
             TAG="v$VERSION"
             git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && {
               echo "::error::tag $TAG already exists"; exit 1; }
-            BUILD="${GITHUB_RUN_NUMBER}"
+            BUILD="$(sed -n 's/^version: *[0-9][0-9.]*+\([0-9][0-9]*\).*/\1/p' pubspec.yaml)"
+            BUILD="$(( ${BUILD:-0} + 1 ))"
             sed -i -E "s/^version: .*/version: ${VERSION}+${BUILD}/" pubspec.yaml
             git -c user.name="github-actions[bot]" \
                 -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-                commit -am "release: ${VERSION}"
+                commit -am "release: ${VERSION}+${BUILD}"
             git push origin master
             git tag "$TAG"
             git push origin "$TAG"
