@@ -14,9 +14,15 @@ name: release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Version to release, without the v (e.g. 0.2.0)"
+      bump:
+        description: "Bump type, used when no explicit version is given"
         required: true
+        default: patch
+        type: choice
+        options: [patch, minor, major]
+      version:
+        description: "Explicit version, without the v (optional; overrides bump)"
+        required: false
         type: string
   push:
     tags:
@@ -54,27 +60,39 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUMP: ${{ inputs.bump }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = "push" ]; then
-            VERSION="${REF_NAME#v}"
+            # Tag vX.Y.Z+B; the version half must equal pubspec, the build half is free.
+            VERSION="${REF_NAME#v}"; VERSION="${VERSION%%+*}"
             TAG="$REF_NAME"
             FILE_VERSION="$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' pubspec.yaml)"
-            if [ "$VERSION" != "$FILE_VERSION" ]; then
-              echo "::error::tag $TAG does not match pubspec version $FILE_VERSION"
-              exit 1
-            fi
+            [ "$VERSION" = "$FILE_VERSION" ] || {
+              echo "::error::tag $TAG does not match pubspec version $FILE_VERSION"; exit 1; }
           else
             [ "$REF_NAME" = "master" ] || { echo "::error::dispatch runs on master only"; exit 1; }
-            [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            if [ -n "${INPUT_VERSION:-}" ]; then
+              VERSION="$INPUT_VERSION"
+            else
+              CUR="$(sed -n 's/^version: *\([0-9][0-9.]*\)+.*/\1/p' pubspec.yaml)"
+              MAJOR="${CUR%%.*}"; REST="${CUR#*.}"; MINOR="${REST%%.*}"; PATCH="${REST#*.}"
+              case "${INPUT_BUMP:-patch}" in
+                major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+                minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+                patch) PATCH=$((PATCH + 1)) ;;
+                *) echo "::error::bump must be patch, minor or major"; exit 1 ;;
+              esac
+              VERSION="$MAJOR.$MINOR.$PATCH"
+            fi
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
               echo "::error::version must look like 1.2.3"; exit 1; }
-            VERSION="$INPUT_VERSION"
-            TAG="v$VERSION"
-            git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && {
-              echo "::error::tag $TAG already exists"; exit 1; }
             BUILD="$(sed -n 's/^version: *[0-9][0-9.]*+\([0-9][0-9]*\).*/\1/p' pubspec.yaml)"
             BUILD="$(( ${BUILD:-0} + 1 ))"
+            TAG="v$VERSION+$BUILD"
+            git ls-remote --exit-code --tags origin "v$VERSION+*" >/dev/null 2>&1 && {
+              echo "::error::version $VERSION is already released"; exit 1; }
             sed -i -E "s/^version: .*/version: ${VERSION}+${BUILD}/" pubspec.yaml
             git -c user.name="github-actions[bot]" \
                 -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
