@@ -223,7 +223,7 @@ void main() {
   test('a section the record marks lens: budget is not a map card', () {
     final sections = <SectionData>[
       SectionData('0', '0. Right now', [Claim('two invoices', 'doc:1', 0)], const [], lens: 'map'),
-      SectionData('1', '1. Money', [Claim('cash 10,896.76', 'doc:2', 0)], const [], lens: 'budget'),
+      SectionData('1', '1. Money', [Claim('cash 4,321.00', 'doc:2', 0)], const [], lens: 'budget'),
     ];
     final g = GraphData('now', 'fixture', const {}, sections, const [], 2);
     expect(g.inLens('budget').single.title, contains('Money'));
@@ -259,6 +259,19 @@ void main() {
     expect(g.claimById(p.claimIds.first)?.text, 'Her name is in this line.');
     expect(g.sectionById('s1')?.title, contains('Legal'));
     expect(g.claimById('s9i9'), isNull, reason: 'a dangling id must not invent a claim');
+  });
+
+  test('the bundle declares sample records only, never a live one', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final dataAssets = RegExp(r'^\s*-\s+(data/\S+)\s*$', multiLine: true)
+        .allMatches(pubspec)
+        .map((m) => m.group(1)!)
+        .toList();
+    expect(dataAssets, isNotEmpty, reason: 'the demo record is an asset');
+    for (final path in dataAssets) {
+      expect(path.endsWith('.sample.json'), isTrue,
+          reason: '$path would ship whatever it holds; only *.sample.json may be bundled');
+    }
   });
 
   testWidgets('the top bar switches between personal and work', (tester) async {

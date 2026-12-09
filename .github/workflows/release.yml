@@ -145,6 +145,8 @@ jobs:
       - run: flutter build linux --release
       # The desktop app serves this bundle on the LAN; it must sit beside the binary.
       - run: flutter build web --release --base-href /
+      - name: No live record in the bundle
+        run: bash tool/check-no-live-record.sh build/web/assets/data
       - name: Package
         env: {VERSION: "${{ needs.prepare.outputs.version }}"}
         run: |
