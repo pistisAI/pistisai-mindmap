@@ -251,11 +251,24 @@ class GraphData {
     return s < sections.length ? sections[s] : null;
   }
 
-  static Uri get _liveUri => recordUri('graph.json') ?? Uri.base.resolve('graph.json');
+  /// `Uri.base` reads the process's working directory and throws when that
+  /// directory no longer exists (a deleted folder, an unmounted volume). Startup
+  /// must not die for that, so every read of the page URL goes through here.
+  static Uri get pageUri {
+    try {
+      return Uri.base;
+    } catch (_) {
+      return Uri.parse('http://localhost/');
+    }
+  }
+
+  static Map<String, String> get query => pageUri.queryParameters;
+
+  static Uri get _liveUri => recordUri('graph.json') ?? pageUri.resolve('graph.json');
 
   /// `?demo=1` pins the invented record. Screenshots and the public demo then
   /// never depend on a host's graph.json being absent or unreadable.
-  static bool get demoRequested => Uri.base.queryParameters['demo'] == '1';
+  static bool get demoRequested => query['demo'] == '1';
 
   /// Thrown when no `graph.json` exists beside the app. The app shows an empty
   /// state; it never substitutes the invented record for someone's own.
@@ -380,7 +393,7 @@ class SourceDoc {
       }
     } else {
       raw = await fetchText(
-          (record ?? recordUri('sources.json') ?? Uri.base.resolve('sources.json')).toString());
+          (record ?? recordUri('sources.json') ?? GraphData.pageUri.resolve('sources.json')).toString());
       if (raw == null || raw.length < 40) return {};
     }
     try {
@@ -429,12 +442,12 @@ class _ShellState extends State<Shell> {
     SourceDoc.load(demo: _demo).then((v) {
       if (mounted) setState(() => _sources = v);
     });
-    if (Uri.base.queryParameters['tab'] == 'budget') {
+    if (GraphData.query['tab'] == 'budget') {
       _tab = 2;
-    } else if (Uri.base.queryParameters['tab'] == 'people') {
+    } else if (GraphData.query['tab'] == 'people') {
       _tab = 1;
     }
-    final wantProfile = Uri.base.queryParameters['profile'];
+    final wantProfile = GraphData.query['profile'];
     if (wantProfile != null && wantProfile.isNotEmpty) _profile = wantProfile;
     if (!_demo) _poll = Timer.periodic(const Duration(seconds: 30), (_) => _checkVersion());
     _restoreSharing();
@@ -464,7 +477,7 @@ class _ShellState extends State<Shell> {
   }
 
   Future<void> _checkVersion() async {
-    final raw = await fetchText(Uri.base.resolve('app-version.json').toString());
+    final raw = await fetchText(GraphData.pageUri.resolve('app-version.json').toString());
     if (raw == null) return;
     try {
       final v = jsonDecode(raw) as Map<String, dynamic>;
@@ -783,12 +796,12 @@ class _MapLensState extends State<MapLens> {
   @override
   void initState() {
     super.initState();
-    final want = int.tryParse(Uri.base.queryParameters['section'] ?? '');
+    final want = int.tryParse(GraphData.query['section'] ?? '');
     if (want != null && want >= 0 && want < widget.data.sections.length) {
       _page = want;
       _active = want;
     }
-    final src = Uri.base.queryParameters['source'];
+    final src = GraphData.query['source'];
     if (src != null && src.isNotEmpty) _sourceUrl = src;
   }
 
@@ -1406,7 +1419,7 @@ class _PeopleLensState extends State<PeopleLens> {
   @override
   void initState() {
     super.initState();
-    final want = Uri.base.queryParameters['person'];
+    final want = GraphData.query['person'];
     if (want != null && want.isNotEmpty) _open = want;
   }
 
