@@ -195,8 +195,8 @@ jobs:
           test -n "$BIN" || { echo "::error::AppRun has no exec line"; exit 1; }
           test -x "squashfs-root/usr/bin/$BIN" || { echo "::error::AppRun points at a missing binary: $BIN"; exit 1; }
           test -f "squashfs-root/usr/bin/data/icudtl.dat" || { echo "::error::the bundle lost its data directory"; exit 1; }
-          timeout 40 xvfb-run -a -s "-screen 0 1280x800x24" "./squashfs-root/AppRun" > app.log 2>&1
-          rc=$?
+          rc=0
+          timeout 40 xvfb-run -a -s "-screen 0 1280x800x24" "./squashfs-root/AppRun" > app.log 2>&1 || rc=$?
           echo "exit after the timed run: $rc"
           tail -20 app.log || true
           if [ "$rc" -ne 124 ]; then
