@@ -183,23 +183,27 @@ jobs:
       - run: flutter pub get
       # One runner for both Apple builds: two macOS jobs queue against the same
       # runner pool and the second can be cancelled before it is ever assigned.
+      # The web bundle is built first so it can be copied into the .app before zipping.
+      - name: Build web bundle for the in-app server
+        run: flutter build web --release --base-href /
       - name: Build macOS
         run: flutter build macos --release
       - name: Package macOS
         env: {VERSION: "${{ needs.prepare.outputs.version }}"}
         run: |
           set -euo pipefail
-          cd build/macos/Build/Products/Release
-          zip -qry -y "$GITHUB_WORKSPACE/$APP-macos-${VERSION}-x64.zip" *.app
+          PRODUCTS=build/macos/Build/Products/Release
+          APP_BUNDLE="$(find "$PRODUCTS" -maxdepth 1 -name '*.app' -print -quit)"
+          [ -n "$APP_BUNDLE" ] || { echo "::error::no .app in $PRODUCTS"; exit 1; }
+          cp -r build/web "$APP_BUNDLE/Contents/MacOS/webapp"
+          ( cd "$(dirname "$APP_BUNDLE")" &&
+            zip -qry -y "$GITHUB_WORKSPACE/$APP-macos-${VERSION}-x64.zip" "$(basename "$APP_BUNDLE")" )
       - name: Build iOS (unsigned)
         run: flutter build ios --release --no-codesign
-      - name: Build web bundle for the in-app server
-        run: flutter build web --release --base-href /
       - name: Package iOS
         env: {VERSION: "${{ needs.prepare.outputs.version }}"}
         run: |
           set -euo pipefail
-          cp -r build/web build/macos/Build/Products/Release/*.app/Contents/MacOS/webapp
           cd build/ios/iphoneos
           zip -qry "$GITHUB_WORKSPACE/$APP-ios-${VERSION}.zip" Runner.app
           ls -lh "$GITHUB_WORKSPACE/$APP-macos-"*.zip "$GITHUB_WORKSPACE/$APP-ios-"*.zip
