@@ -55,6 +55,11 @@ they appeared together, with the number of times and the claims that prove it.
 Both views are linkable: `?view=graph` opens straight into the drawing, and `?tab=people&view=graph`
 into the people graph. Budget keeps its panels, which are already charts.
 
+The drawing is interactive: **drag** a node to move it, **scroll** to zoom, the buttons at the
+bottom right zoom and reset, **hover** to isolate a node's lines, and **click** to open it. The
+layout is a ring relaxed toward the lines, so joined nodes settle nearer each other — the same
+record always draws the same map.
+
 The full design — including what is deliberately *not* drawn — is in
 [`docs/DESIGN-cartography.md`](docs/DESIGN-cartography.md).
 

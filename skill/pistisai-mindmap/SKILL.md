@@ -136,6 +136,12 @@ where one claim named two of them. `?view=graph` deep-links into the drawing
 A graph with no lines is a true answer, not a bug: it means the record never put those two
 things in the same place. Never synthesise an edge to make the picture look busier.
 
+The drawing is interactive: drag a node, scroll to zoom, hover to isolate its lines, click to
+open. Layout is a ring relaxed toward the lines, so joined nodes settle nearer; it is
+deterministic, so the same record always draws the same map. When tuning a layout, assert the
+invariants (spread, determinism, joined-closer-than-unjoined) rather than eyeballing a
+screenshot — a screenshot hides nodes pushed outside the frame.
+
 ## People, and the lines between them
 
 A person is named by a `**Name** — role` bullet. Their *count* is how many claims name them,
