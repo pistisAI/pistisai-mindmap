@@ -194,10 +194,42 @@ class Person {
   final List<String> claimIds;
   final List<String> sectionIds;
   final int line;
+
+  /// How many claims name them, and when the record first and last spoke of them.
+  /// Borrowed from the entity page: a count and two dates are enough to see whether
+  /// a line is live, and neither is an opinion.
+  final int mentions;
+  final String? firstSeen;
+  final String? lastSeen;
   Person(this.id, this.name, this.role, this.profile, this.aliases, this.claimIds,
-      this.sectionIds, this.line);
+      this.sectionIds, this.line,
+      {this.mentions = 0, this.firstSeen, this.lastSeen});
 
   String get shortRole => role.isEmpty ? 'from the record' : role;
+}
+
+/// A line between two people, inferred from co-occurrence and weighted by count.
+class CoMention {
+  final String a, b;
+  final int weight;
+  final List<String> claimIds;
+  final String? lastCooccurred;
+  const CoMention(this.a, this.b, this.weight, this.claimIds, this.lastCooccurred);
+
+  String? other(String id) => id == a ? b : (id == b ? a : null);
+}
+
+/// `<!-- agent: Name -->` plus `<!-- agent keeps: 0, 4 -->`, rendered as a second,
+/// thinner line: the part of the record someone else is holding.
+class AgentLine {
+  final String name;
+  final List<String> keeps;
+  const AgentLine(this.name, this.keeps);
+
+  /// `keeps` holds section numbers ("0", "4"), the same numbers the record writes.
+  bool keepsSection(String number) => keeps.contains(number);
+  String get keepsLabel =>
+      keeps.isEmpty ? 'nothing marked' : keeps.map((k) => '§$k').join(' · ');
 }
 
 class NoRecordFound implements Exception {
@@ -214,6 +246,14 @@ class GraphData {
   final List<Tx> tx;
   final int claimCount;
   final List<Person> people;
+
+  /// Person-to-person lines: two names in one claim, how many times, and which
+  /// claims — so the page can show its own working instead of asking to be believed.
+  final List<CoMention> coMentions;
+
+  /// The reader the record names as the one holding parts of it, and which sections
+  /// those are. Null when the record never says — the app must not assume a keeper.
+  final AgentLine? agent;
   bool isDemo = false;
 
   /// The profiles present in the record, in document order: usually
@@ -233,7 +273,7 @@ class GraphData {
       [for (final s in sections) if (s.lens == lens) s];
 
   GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount,
-      {this.people = const []});
+      {this.people = const [], this.coMentions = const [], this.agent});
 
   /// `s2i5` is the sixth claim of the third section: the builder names them by
   /// position, so the id is enough to find both the claim and its section.
@@ -345,7 +385,28 @@ class GraphData {
             [for (final c in (raw['claim_ids'] as List? ?? const [])) c.toString()],
             [for (final s in (raw['sections'] as List? ?? const [])) s.toString()],
             (raw['line'] as num?)?.toInt() ?? 0,
+            mentions: (raw['mentions'] as num?)?.toInt() ??
+                (raw['claim_ids'] as List? ?? const []).length,
+            firstSeen: raw['first_seen']?.toString(),
+            lastSeen: raw['last_seen']?.toString(),
           ),
+      ],
+      agent: j['agent'] is Map
+          ? AgentLine(
+              (j['agent']['name'] ?? '').toString(),
+              [for (final k in (j['agent']['keeps'] as List? ?? const [])) k.toString()],
+            )
+          : null,
+      coMentions: [
+        for (final raw in (j['edges'] as List? ?? const []).cast<Map<String, dynamic>>())
+          if (raw['type'] == 'co_mentions')
+            CoMention(
+              raw['from'].toString(),
+              raw['to'].toString(),
+              (raw['weight'] as num?)?.toInt() ?? 1,
+              [for (final c in (raw['claims'] as List? ?? const [])) c.toString()],
+              raw['last_cooccurred']?.toString(),
+            ),
       ],
     )..isDemo = demo;
   }
@@ -1090,6 +1151,11 @@ class Sidebar extends StatelessWidget {
                 if (visible.length != rows.length)
                   Text('${visible.length} of ${rows.length}',
                       style: ts(9.5, color: T.gold)),
+                if (data.agent != null && data.agent!.keeps.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text('${data.agent!.name} keeps ${data.agent!.keepsLabel}',
+                      style: ts(9, color: T.faint)),
+                ],
               ],
             ),
           ),
@@ -1113,6 +1179,9 @@ class Sidebar extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: on ? T.surface : Colors.transparent,
                         borderRadius: BorderRadius.circular(5),
+                        border: data.agent != null && data.agent!.keepsSection(s.n)
+                            ? Border(left: BorderSide(color: T.gold.withValues(alpha: 0.8), width: 2))
+                            : null,
                       ),
                       child: Text(
                         s.label,
@@ -1760,7 +1829,12 @@ class _PeopleLensState extends State<PeopleLens> {
                       ]),
                     )
                   : _PeopleGrid(people: shown, total: all.length, onOpen: (id) => setState(() => _open = id)))
-              : _PersonPage(data: widget.data, person: selected, onBack: () => setState(() => _open = null)),
+              : _PersonPage(
+                  data: widget.data,
+                  person: selected,
+                  onBack: () => setState(() => _open = null),
+                  onOpen: (id) => setState(() => _open = id),
+                ),
         ),
       ],
     );
@@ -1803,8 +1877,7 @@ class _PeopleGrid extends StatelessWidget {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Row(children: [
                         Expanded(child: Text(p.name, style: ts(13, weight: 600, color: T.gold))),
-                        Text('${p.claimIds.length} ${p.claimIds.length == 1 ? 'claim' : 'claims'}',
-                            style: ts(9.5, color: T.faint)),
+                        Text('named ${p.mentions}×', style: ts(9.5, color: T.faint)),
                       ]),
                       const SizedBox(height: 6),
                       Text(p.shortRole, style: ts(11.5, color: T.body, height: 1.4)),
@@ -1825,7 +1898,15 @@ class _PersonPage extends StatelessWidget {
   final GraphData data;
   final Person person;
   final VoidCallback onBack;
-  const _PersonPage({required this.data, required this.person, required this.onBack});
+  final void Function(String id)? onOpen;
+  const _PersonPage(
+      {required this.data, required this.person, required this.onBack, this.onOpen});
+
+  /// The lines out of this person, heaviest first, with the names the record used.
+  List<CoMention> get _lines => (data.coMentions.where((m) => m.other(person.id) != null).toList()
+    ..sort((x, y) => y.weight.compareTo(x.weight)));
+  String _nameOf(String id) =>
+      data.people.where((p) => p.id == id).map((p) => p.name).firstOrNull ?? id;
 
   @override
   Widget build(BuildContext context) {
@@ -1867,11 +1948,57 @@ class _PersonPage extends StatelessWidget {
               const SizedBox(width: 10),
               Text('line ${person.line}', style: ts(9.5, color: T.faint)),
               const SizedBox(width: 10),
+              Text('named ${person.mentions} ${person.mentions == 1 ? 'time' : 'times'}',
+                  style: ts(9.5, color: T.faint)),
+              const SizedBox(width: 10),
+              Text(
+                  person.lastSeen == null
+                      ? 'no dated mention'
+                      : 'last mentioned ${person.lastSeen}',
+                  style: ts(9.5, color: T.faint)),
+              const SizedBox(width: 10),
               Text('${person.claimIds.length} claims · ${groups.length} sections',
                   style: ts(9.5, color: T.faint)),
             ]),
           ]),
         ),
+        if (_lines.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 11, 14, 12),
+            decoration: BoxDecoration(
+              color: T.card,
+              border: Border.all(color: T.line),
+              borderRadius: BorderRadius.circular(T.rS),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('IN THE SAME CLAIMS', style: ts(9.5, weight: 600, color: T.faint, track: 0.8)),
+              const SizedBox(height: 7),
+              for (final line in _lines)
+                InkWell(
+                  onTap: onOpen == null ? null : () => onOpen!(line.other(person.id)!),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(children: [
+                      Container(width: 3, height: 3, color: T.gold),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(_nameOf(line.other(person.id)!),
+                            style: ts(12, color: T.body)),
+                      ),
+                      Text(
+                          '${line.weight} ${line.weight == 1 ? 'claim' : 'claims'}'
+                          '${line.lastCooccurred == null ? '' : ' · ${line.lastCooccurred}'}',
+                          style: ts(9.5, color: T.faint)),
+                    ]),
+                  ),
+                ),
+              const SizedBox(height: 4),
+              Text('Two names in one line; the record says they were mentioned together, not what they are to each other.',
+                  style: ts(9.5, color: T.faint, height: 1.4)),
+            ]),
+          ),
+        ],
         const SizedBox(height: 14),
         for (final entry in groups.entries) ...[
           _Panel(

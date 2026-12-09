@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Tests for the builder, on an invented record.
+
+Run: python3 tool/test_builder.py
+No real record is read, and nothing is written outside a temp directory.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BUILDER = os.path.join(HERE, "mindmap-graph.py")
+
+RECORD = """# Test Record — invented
+
+<!-- agent: Warden -->
+<!-- agent keeps: 1, 3 -->
+
+## 1. The people
+<!-- as-of: 2026-12-08 -->
+
+- **Nadia Okonkwo** — bookkeeper
+- **Pavel Roy** — landlord
+
+## 2. Money
+<!-- as-of: 2026-12-01 -->
+
+- Two invoices are unpaid; Nadia Okonkwo flagged them for the week.
+- Pavel Roy sent a rent notice.
+
+## 3. Open questions
+<!-- as-of: 2026-11-20 -->
+
+- Nadia Okonkwo and Pavel Roy will meet about the rent on Friday.
+"""
+
+
+class BuilderTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="mindmap-builder-")
+        self.md = os.path.join(self.dir, "record.md")
+        with open(self.md, "w", encoding="utf-8") as fh:
+            fh.write(RECORD)
+        out = subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            self.g = json.load(fh)
+
+    def person(self, name):
+        return next(p for p in self.g["people"] if p["name"] == name)
+
+    def test_builds_beside_the_record(self):
+        self.assertEqual(self.g["source"], "record.md")
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "graph.json")))
+
+    def test_people_carry_a_count_and_two_dates(self):
+        nadia = self.person("Nadia Okonkwo")
+        self.assertEqual(nadia["mentions"], 2)
+        # dates come from mentions, not from the bullet that introduces her: the
+        # people section lists her, it does not say anything about her
+        self.assertEqual(nadia["first_seen"], "2026-11-20")
+        self.assertEqual(nadia["last_seen"], "2026-12-01")
+        pavel = self.person("Pavel Roy")
+        self.assertEqual(pavel["mentions"], 2)
+        self.assertEqual(pavel["role"], "landlord")
+
+    def test_two_names_in_one_claim_make_a_weighted_edge(self):
+        pairs = [e for e in self.g["edges"] if e["type"] == "co_mentions"]
+        self.assertEqual(len(pairs), 1)
+        edge = pairs[0]
+        self.assertEqual(edge["weight"], 1)
+        self.assertEqual(edge["confidence"], "inferred")
+        self.assertEqual(len(edge["claims"]), 1)
+        self.assertEqual(edge["last_cooccurred"], "2026-11-20")
+
+    def test_a_claim_naming_one_person_makes_no_pair(self):
+        claims = [e for e in self.g["edges"] if e["type"] == "co_mentions"]
+        ids = {c for e in claims for c in e["claims"]}
+        money_claims = {n["id"] for n in self.g["nodes"]
+                        if n["type"] == "claim" and n["source"].startswith("record.md:1") and
+                        ("invoices" in n["detail"] or "rent notice" in n["detail"])}
+        self.assertTrue(money_claims)
+        self.assertFalse(ids & money_claims)
+
+    def test_the_agent_is_declared_not_assumed(self):
+        self.assertEqual(self.g["agent"]["name"], "Warden")
+        keeps = [e for e in self.g["edges"] if e["type"] == "keeps"]
+        self.assertEqual(len(keeps), 2)
+        self.assertTrue(all(e["from"] == "a0" and e["confidence"] == "stated" for e in keeps))
+        sec_ids = {n["id"] for n in self.g["nodes"] if n["type"] == "section"}
+        self.assertTrue({e["to"] for e in keeps} <= sec_ids)
+        self.assertEqual(self.g["agent"]["keeps"], ["1", "3"])
+        node = next(n for n in self.g["nodes"] if n["id"] == "a0")
+        self.assertEqual(node["type"], "agent")
+
+    def test_no_agent_marker_means_no_agent(self):
+        plain = os.path.join(self.dir, "plain.md")
+        with open(plain, "w", encoding="utf-8") as fh:
+            fh.write("## 1. One\n\n- A single claim.\n")
+        out = subprocess.run([sys.executable, BUILDER, "--md", plain],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        self.assertIsNone(g["agent"])
+        self.assertFalse([e for e in g["edges"] if e["type"] == "keeps"])
+
+    def test_sources_name_the_record_that_was_read(self):
+        for n in self.g["nodes"]:
+            self.assertNotIn("christopher", (n.get("source") or "").lower())
+            self.assertIn("record.md", n["source"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
