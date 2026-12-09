@@ -97,6 +97,12 @@ the dialog writes the choice to `<config>/pistisai-mindmap/server.json`.
 - **Data.** `graph.json` and `sources.json` come from `recordDirectory()`
   (`lib/src/record_path_io.dart`): `PISTISAI_MINDMAP_DATA`, else the working directory when it
   holds a `graph.json`, else `~/.hermes/share/map` — the map the agent compiles. With none of
+- **Icons.** One master is drawn by `tool/make_icons.py` and every platform slot is
+  generated from it (web, Android densities, iOS catalogue, macOS catalogue, Windows
+  `.ico` with sizes 16–256). Sizes at or below 48 px use a simplified mark — dots without
+  spokes — because below that the spokes are thinner than a pixel and merge into the dots.
+- **Install.** `tool/install.py` copies the skill and the two builders into a harness
+  (`--harness-dir`, default `~/.hermes`) and creates the record directory, never a record.
 - **Never the live record.** `data/graph.json` stays untracked and unbundled. `tool/check-no-live-record.sh`
   fails a build when the record is tracked or when anything but `*.sample.json` lands in the bundled
   data directory, and a test asserts the same about `pubspec.yaml`.

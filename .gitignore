@@ -55,3 +55,6 @@ build/
 # the live record is never committed — it holds personal data
 /data/graph.json
 /data/graph.json.*
+
+# icon render scratch (tool/make_icons.py --preview)
+/preview/

@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""mindmap-graph.py — export the map as a graph for the Flutter view.
+
+Reads the map markdown and emits the node/edge shape the Mindmap skill specifies:
+sections and their items are nodes, each carrying the section it belongs to and the
+line of the source file it came from, so the UI can always show provenance.
+
+Two things are derived here rather than typed by the owner (the view is read-only;
+corrections happen by talking to the agent, which rewrites the record):
+
+* **Lens** — a section whose title names money (Money, Finances, Budget) is owned by
+  the budget tab. `<!-- lens: ... -->` still overrides it for odd cases.
+* **People** — a bullet that opens with a bold name and then a role ("**Name** — role")
+  is a person node. Every claim naming them becomes a `mentions` edge, so each person
+  has their own page built from cited claims. Anything derived this way is
+  `confidence: inferred`: a name read out of prose is a reading, not a record.
+
+Writes: docs/personal/graph.json
+"""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+
+def record_dir() -> str:
+    """Where the record lives. Same default the app uses, so the two agree."""
+    env = os.environ.get("PISTISAI_MINDMAP_DATA")
+    if env:
+        return env
+    return os.path.join(os.path.expanduser("~"), ".hermes", "share", "map")
+
+
+def paths() -> tuple[str, str, str | None]:
+    d = record_dir()
+    md = os.environ.get("PISTISAI_MINDMAP_RECORD") or os.path.join(d, "record.md")
+    tx = os.environ.get("PISTISAI_MINDMAP_BUDGET") or os.path.join(d, "budget-tx.json")
+    out = os.environ.get("PISTISAI_MINDMAP_GRAPH")     # None: beside the record
+    return md, tx, out
+
+BOLD = re.compile(r"\*\*(.+?)\*\*")
+LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+PROFILE = re.compile(r"<!--\s*profile:\s*(personal|business)\s*-->", re.I)
+LENS = re.compile(r"<!--\s*lens:\s*(map|budget|people)\s*-->", re.I)
+
+# A section whose title is about money belongs to the budget tab.
+MONEY_TITLE = re.compile(r"^(?:\d+[A-Z]?\.\s*)?(?:money|finances?|budget|argent|comptes?)\b", re.I)
+
+LEAD = re.compile(r"^-\s+\*\*(.+?)\*\*")
+# Bold spans that are never a person: headings, files, addresses, rules.
+NOT_A_PERSON = re.compile(
+    r"\b(file|files|home|garage|rue|avenue|av\.|chemin|address|rule|règle|sources?|"
+    r"group|peers|family|not his|facture|invoice|compte|balance|total|revenue)\b", re.I)
+ORG_WORD = re.compile(
+    r"\b(inc|ltée|ltee|solutions?|services?|carrosserie|groupe|centre|banque|bank|"
+    r"caisse|hydro|saq|dpj|ciusss|cssrs|omh|tribunal|cour|minist[eè]re|ville|mrc|"
+    r"coop|assurances?|avocates?|notaire|clinique)\b", re.I)
+PARTICLES = {"de", "du", "des", "von", "van", "le", "la", "d'", "st.", "sainte", "saint"}
+ROLE_CUT = re.compile(r"\s(?:[—–]|-\s)\s")
+# A bold name only becomes a person when the record frames them as one: the bullet
+# sits in a people-shaped section, or the role says what they are to him.
+PEOPLE_SECTION = re.compile(r"\b(people|personnes|famille|family)\b", re.I)
+ROLE_CUE = re.compile(
+    r"^[^A-Za-zÀ-ÿ]{0,4}(?:his|her|the|their|a|an|my|son|sa|le|la|les|des)?\s*"
+    r"(famille|fianc|mother|father|m[èe]re|p[èe]re|daughter|son\b|fils|fille|"
+    r"brother|sister|fr[èe]re|s[œoe]ur|avocat|lawyer|notaire|psycholog|psychiatr|"
+    r"pastor|pasteur|intervenant|caseworker|travailleu|co-?founder|founder|owner|"
+    r"propri[ée]taire|landlord|locateur|employer|employeur|ami\b|friend|voisin|"
+    r"neighbour|coll[èe]gue|stagiaire|m[ée]decin|doctor|dentiste|pharmacien|agent|"
+    r"repr[ée]sentant|directeur|directrice|g[ée]rant|manager|coordonnateur|"
+    r"professeur|teacher|inspecteur|contact)", re.I)
+
+
+def plain(s):
+    s = LINK.sub(lambda m: m.group(1), s)
+    s = BOLD.sub(lambda m: m.group(1), s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    s = re.sub(r"(?<![\w*])\*([^*\n]+?)\*(?![\w*])", r"\1", s)
+    return s.strip()
+
+
+def looks_like_person(span):
+    """A name is 1–6 capitalised tokens, no digits, no role or address in it."""
+    t = span.strip().strip("*").strip()
+    if not t or "—" in t or ":" in t or t.endswith("."):
+        return False
+    if any(ch.isdigit() for ch in t):
+        return False
+    if NOT_A_PERSON.search(t) or ORG_WORD.search(t):
+        return False
+    tokens = [w for w in re.split(r"[\s]+", t) if w]
+    if not 1 <= len(tokens) <= 6:
+        return False
+    for w in tokens:
+        core = w.strip(".,;()\"'")
+        if not core:
+            return False
+        if core.lower() in PARTICLES or core.lower().startswith("d'"):
+            continue
+        if core in {"Me", "M.", "Dr", "Dre", "Mme", "Mr"}:
+            continue
+        if not core[0].isupper():
+            return False
+    return True
+
+
+def clean_name(span):
+    """`Alice Maltais, b. 2011-08-29` -> Alice Maltais; keep a quoted nickname as alias."""
+    t = span.strip()
+    aliases = []
+    for q in re.findall(r"[\"“”']([^\"“”']{2,24})[\"“”']", t):
+        if q.strip() and q.strip() not in aliases:
+            aliases.append(q.strip())
+    t = re.sub(r"[\"“”'].*?[\"“”']", "", t)
+    t = re.split(r",\s*b\.|\s+b\.\s|,\s*\d", t)[0]
+    t = re.sub(r"\b(Me|M\.|Dr|Dre|Mme|Mr)\s+", "", t).strip(" ,;:.")
+    return t.strip(), aliases
+
+
+def parse(path):
+    lines = open(path, encoding="utf-8").read().splitlines()
+    meta, sections, cur = {}, [], None
+    for i, raw in enumerate(lines, start=1):
+        s = raw.strip()
+        if not s:
+            continue
+        m = PROFILE.match(s)
+        if m and cur is not None:
+            cur["profile"] = m.group(1).lower()
+            continue
+        lm = LENS.match(s)
+        if lm and cur is not None:
+            cur["lens"] = lm.group(1).lower()
+            continue
+        if s.startswith("## "):
+            title = re.sub(r"^##\s*", "", s)
+            n = title.split(".")[0].strip()
+            cur = {"id": f"s{len(sections)}", "n": n, "title": title, "items": [],
+                   "line": i, "profile": "personal", "lens": "map"}
+            if MONEY_TITLE.match(title):
+                cur["lens"] = "budget"
+            sections.append(cur)
+            continue
+        if s.startswith("# "):
+            meta["title"] = s[2:].strip()
+            continue
+        if cur is None:
+            for k in ("Purpose", "Rule", "Copies", "Rebuilt"):
+                if s.startswith(f"**{k}:**"):
+                    meta[k.lower()] = plain(s.split(":", 1)[1])
+            continue
+        if s.startswith("**Sources:**"):
+            cur["sources"] = [{"label": m.group(1), "url": m.group(2)} for m in LINK.finditer(s)]
+            continue
+        if s.startswith("|") or set(s) <= {"-", "|", ":"}:
+            continue
+        depth = 1 if raw.startswith("  ") else 0
+        lead = LEAD.match(s)
+        item = {"text": plain(s.lstrip("-• ")), "line": i, "depth": depth}
+        if lead and not depth:
+            name, aliases = clean_name(lead.group(1))
+            if looks_like_person(name):
+                item["person"] = {"name": name, "aliases": aliases}
+                rest = s[lead.end():].strip()
+                role = re.sub(r"^[\s,;:—–-]+", "", rest)
+                role = re.sub(r"^\(\d+\)\s*[—–-]?\s*", "", role)   # "Alice Maltais (14) — ..."
+                role = re.split(r"(?<=[.!?;])\s+|[—–]", role)[0]      # first clause, not the whole line
+                role = plain(role).strip(" .;:,")
+                item["role"] = role[:220]
+                item["person_line"] = i
+                item["person_profile"] = cur.get("profile", "personal")
+        cur["items"].append(item)
+
+    nodes, edges = [], []
+    for sec in sections:
+        nodes.append({"id": sec["id"], "type": "section", "label": sec["title"],
+                      "source": f"christopher-mindmap.md:{sec['line']}", "as_of": None,
+                      "profile": sec.get("profile", "personal")})
+        for j, it in enumerate(sec["items"]):
+            nid = f"{sec['id']}i{j}"
+            nodes.append({"id": nid, "type": "claim", "label": it["text"][:160],
+                          "detail": it["text"], "source": f"christopher-mindmap.md:{it['line']}",
+                          "as_of": None, "depth": it["depth"],
+                          "profile": sec.get("profile", "personal")})
+            edges.append({"from": nid, "type": "about", "to": sec["id"], "source": f"line {it['line']}"})
+    return meta, sections, nodes, edges
+
+
+def people_from(sections, nodes, edges):
+    """People are read from the record; aliases come from the head of their own bullet."""
+    found, order = {}, []
+    for sec in sections:
+        people_section = bool(PEOPLE_SECTION.search(sec["title"]))
+        for it in sec["items"]:
+            p = it.get("person")
+            if not p:
+                continue
+            if not (people_section or ROLE_CUE.match((it.get("role") or "").strip())):
+                continue
+            key = p["name"].lower()
+            if key in found:
+                for a in p["aliases"]:
+                    if a not in found[key]["aliases"]:
+                        found[key]["aliases"].append(a)
+                continue
+            rec = {"id": f"p{len(order)}", "name": p["name"], "aliases": list(p["aliases"]),
+                   "role": it.get("role", ""), "profile": it.get("person_profile", "personal"),
+                   "line": it["person_line"], "claim_ids": [], "sections": []}
+            found[key] = rec
+            order.append(rec)
+
+    # A first name is an alias only when exactly one person answers to it.
+    first = {}
+    for rec in order:
+        tok = rec["name"].split()[0]
+        first.setdefault(tok.lower(), []).append(rec)
+    for tok, recs in first.items():
+        if len(recs) == 1 and len(tok) > 2:
+            alias = recs[0]["name"].split()[0]
+            if alias not in recs[0]["aliases"] and alias != recs[0]["name"]:
+                recs[0]["aliases"].append(alias)
+
+    by_id = {n["id"]: n for n in nodes}
+    for rec in order:
+        names = sorted({rec["name"], *rec["aliases"]}, key=len, reverse=True)
+        pat = re.compile(r"(?<![\w-])(" + "|".join(re.escape(n) for n in names) + r")(?![\w-])", re.I)
+        for nid, node in by_id.items():
+            if node["type"] != "claim":
+                continue
+            if pat.search(node.get("detail") or node["label"]):
+                rec["claim_ids"].append(nid)
+                edges.append({"from": nid, "type": "mentions", "to": rec["id"],
+                              "source": node["source"], "confidence": "inferred"})
+        for nid in rec["claim_ids"]:
+            sec_id = by_id[nid]["id"].split("i")[0]
+            if sec_id not in rec["sections"]:
+                rec["sections"].append(sec_id)
+    return order
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Build graph.json from the mindmap record")
+    default_md, default_tx, default_out = paths()
+    ap.add_argument("--md", default=default_md, help="the record (markdown)")
+    ap.add_argument("--tx", default=default_tx, help="transactions JSON, optional")
+    ap.add_argument("--out", default=default_out, help="where to write graph.json (default: beside --md)")
+    args = ap.parse_args(argv)
+
+    md_path, tx_path = args.md, args.tx
+    # Graph goes beside the record it was read from, never into some other
+    # instance's directory: building a fixture must not overwrite a real map.
+    out_path = args.out or os.path.join(os.path.dirname(os.path.abspath(md_path)), "graph.json")
+    md = open(md_path, encoding="utf-8").read()
+    meta, sections, nodes, edges = parse(md_path)
+    people = people_from(sections, nodes, edges)
+    for rec in people:
+        nodes.append({"id": rec["id"], "type": "person", "label": rec["name"],
+                      "detail": rec["role"], "source": f"christopher-mindmap.md:{rec['line']}",
+                      "as_of": None, "profile": rec["profile"], "confidence": "inferred",
+                      "aliases": rec["aliases"]})
+    tx = {}
+    if tx_path and os.path.exists(tx_path):
+        tx = json.load(open(tx_path, encoding="utf-8"))
+    payload = {
+        "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "source": os.path.basename(md_path),
+        "source_sha256": hashlib.sha256(md.encode()).hexdigest()[:16],
+        "meta": meta,
+        "sections": [{"n": s["n"], "title": s["title"], "count": len(s["items"]),
+                      "profile": s.get("profile", "personal"),
+                      "lens": s.get("lens", "map"),
+                      "sources": s.get("sources", [])} for s in sections],
+        "people": [{"id": r["id"], "name": r["name"], "aliases": r["aliases"], "role": r["role"],
+                    "profile": r["profile"], "line": r["line"], "claim_ids": r["claim_ids"],
+                    "sections": r["sections"]} for r in people],
+        "nodes": nodes,
+        "edges": edges,
+        "budget": {k: tx.get(k) for k in ("first", "last", "count", "tx")} if tx else None,
+    }
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"wrote {out_path} · {len(nodes)} nodes · {len(edges)} edges · {len(sections)} sections · "
+          f"{len(people)} people · {os.path.getsize(out_path)//1024} KB")
+
+
+if __name__ == "__main__":
+    main()
