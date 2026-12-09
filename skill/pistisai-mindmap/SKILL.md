@@ -36,6 +36,35 @@ No cloud round-trip to render, no telemetry.
 6. **This skill ships public.** No names, addresses, account or chat identifiers, dates
 from anybody's life, or client specifics in the text of the skill itself.
 
+## Profiles — personal first, business as a mode
+
+PistisAI is personal first and business when it is used for a business. The map therefore
+draws **one profile per circumstance**, from the same schema, the same provenance rules and
+the same lenses — never two products, never a second copy of the graph.
+
+- `personal` — the default. Who the owner is, the people around them, money, health,
+  legal matters, obligations, places, and work: employment history, applications, and
+  what is open in the job market.
+- `business` — the organisation under the owner: product state, clients and pipeline,
+  pricing rules, grant or funding asks, and obligations owed to customers.
+
+Both are **profiles of one person or one business**, not two registers. A fact belongs to
+exactly one profile; if it serves both, it belongs where its source lives and the other
+profile links to it.
+
+**Contract for every renderer** (HTML and Dart alike):
+
+- The source markdown tags a section with an HTML comment directly under its heading —
+  `<!-- profile: personal -->` or `<!-- profile: business -->`. An untagged section is
+  `personal`.
+- `graph.json` carries `profile` on every section summary and on every node. A renderer
+  filters by it and must never invent a third value.
+- Switching profile switches which sections and lenses are shown; it does not rebuild the
+  graph, and the version/signature does not change.
+- Two profiles of the same circumstance must never disagree: one section, one place.
+- The rendered switch is a filter, not a relabel: `?profile=business` deep-links to a profile
+  and a claim from one profile must never surface under the other.
+
 ## The graph
 
 Nodes are the things; edges are the claims.
@@ -64,6 +93,31 @@ The tabs are projections, not separate features:
 
 A view that only shows what is known teaches the owner to trust it too much. Show the holes.
 
+## People, one page each
+
+People are read from the record, never typed into the app. A person exists when the record
+introduces one at the head of a bullet — `**Name** — role` — either inside a people-shaped
+section (`people`, `personnes`, `famille`, `family`) or with a role that says what they are
+(mother, lawyer, intervenante, bookkeeper, owner, pastor, contact...). A bold span that is a
+heading, an organisation, a place or a file is not a person. A quoted nickname on the same
+bullet becomes an alias, and a first name counts only when exactly one person answers to it.
+
+Every claim naming that person becomes a `mentions` edge, so their page is their role plus
+every cited line about them, grouped by section. Confidence is `inferred`: a name read out of
+prose is a reading, not a record. A person with no claims is not shown, and a claim naming
+nobody stays on the map.
+
+Corrections never happen in the view. The owner says what is wrong in conversation, and the
+agent rewrites the document that owns the fact; the next build carries it.
+
+## Install
+
+`python3 tool/install.py` copies this skill and the two builders into a harness
+(`--harness-dir`, default `~/.hermes`) and creates the record directory. It never writes a
+record: an empty map is the honest starting state. Existing files are kept unless `--force`.
+The builder writes `graph.json` beside the record it read, so building a sample cannot
+overwrite another instance's map.
+
 ## Pipeline
 
 1. **Ingest** — statements, mail, calendar, documents, phone or device telemetry.
@@ -73,8 +127,10 @@ A view that only shows what is known teaches the owner to trust it too much. Sho
 4. **Attach provenance** — every fact records where it came from the moment it enters,
    not in a later pass.
 5. **Render** — a single self-contained page per instance: lenses, filters, search.
-6. **Serve** — local file serving; if it is exposed beyond the machine, put it on a private
-   network with an authenticated front, never on the open internet.
+6. **Serve** — the desktop app carries its own HTTP server for the web build, **off by default**.
+   When the owner turns it on it binds the LAN interface and a chosen port, serves the same
+   build the app runs, and stops when the app stops. Never the open internet, never a second
+   copy of the data on a server somewhere.
 
 ## Refresh
 
@@ -89,15 +145,26 @@ A map that needs a human to rebuild it is a document, not a dashboard.
 - A failed rebuild is reported in `version.json`, never by silently serving the old page
   as if it were current.
 
-## Renderer
+## Renderer and distribution
 
-Today: one HTML file per instance, no build step, no external CDN — tabs, filters, sortable
-lists, a bar chart, and the version polling above.
+Today: a Flutter app — one codebase for web, Linux, Windows, macOS, Android and iOS — reading
+the local graph. Desktop is the primary target. Nobody is expected to have a Flutter SDK:
+release builds come from GitHub Actions on tag, the way the main PistisAI app ships.
 
-Target: a Flutter view inside the PistisAI app, or a companion app shipped as an extension,
-reading the same local graph. The renderer changes; the graph schema, the lenses and the
-provenance rules do not. Keep HTML and Dart behind the same data contract, or the two
-will drift and the map will disagree with itself.
+**The desktop app embeds the web build and serves it.** One toggle in settings starts an
+HTTP server that publishes the Flutter web bundle to the local network, so the same map opens
+on a phone or another machine without a second install and without a cloud account. That
+toggle is **off by default**, states the exact `http://<lan-ip>:<port>` it is publishing, and
+is the only thing in the app that opens a socket.
+
+The HTML renderer is the fallback for environments with no build step, not the product.
+Renderer changes; the graph schema, the lenses and the provenance rules do not. Keep the two
+behind one data contract or they will disagree with each other.
+
+**Demo data is a cold-start state, not a skin.** A build with no instance shows sample data,
+labelled as sample. The moment the app is pointed at a real graph that real graph is what
+renders — there is no build, flag or screenshot path that shows invented data in place of
+the owner's record.
 
 ## Pitfalls
 
@@ -107,5 +174,18 @@ the reader cannot tell. Date every link and say what it no longer covers.
 the only copy, which is the register failure with extra steps.
 - **Building the view before the data model.** Tabs first produces a different truth per tab.
   The graph comes first; the lenses are queries.
+- **A package that was never launched counts as broken.** An AppImage whose `AppRun` execs a
+  name that does not exist in `usr/bin` (the artifact uses hyphens, the Flutter executable
+  underscores) dies instantly with `No such file or directory`, and extraction alone still
+  looks correct. Prove a package by starting it: `xvfb-run -a ./squashfs-root/AppRun` must
+  survive the timeout, and `xprop -name <Title> WM_NAME` must find the window.
 - **Confusing the owner's word with a document.** Both are evidence; render them differently
   and never downgrade a stated fact to "unverified" because no PDF exists.
+- **A source that caches as empty and looks fine.** A fetcher missing a library, a scope or a
+  parse step stores `chars: 0` and the view renders a blank page as if the document were empty.
+  Check `chars` after every fetch and treat 0 as an error, not as content.
+- **The package name leaking into the titlebar.** Flutter sets the window title, app label and
+  bundle name per platform (`linux/runner/my_application.cc`, `web/manifest.json`,
+  `AndroidManifest.xml`, `Info.plist`, `AppInfo.xcconfig`, `windows/runner/main.cpp`, `Runner.rc`).
+  Set the display name everywhere the owner sees it, and verify with
+  `xprop -name <Name> WM_NAME` on a virtual display rather than trusting the build.
