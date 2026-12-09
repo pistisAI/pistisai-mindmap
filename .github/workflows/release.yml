@@ -159,15 +159,19 @@ jobs:
         env: {VERSION: "${{ needs.prepare.outputs.version }}"}
         run: |
           set -euo pipefail
+          # The executable keeps its package name (underscore); the artifacts use
+          # hyphens. AppRun must exec the real file, or the image dies on launch.
+          BIN="$(sed -n 's/^set(BINARY_NAME "\(.*\)")/\1/p' linux/CMakeLists.txt)"
+          test -x "build/linux/x64/release/bundle/$BIN"
           APPDIR="$(mktemp -d)/$APP.AppDir"
           mkdir -p "$APPDIR/usr/bin"
           cp -r build/linux/x64/release/bundle/. "$APPDIR/usr/bin/"
           cp -r build/web "$APPDIR/usr/bin/webapp"
           cp web/icons/Icon-512.png "$APPDIR/$APP.png"
           printf '[Desktop Entry]\nName=Mindmap\nExec=%s\nIcon=%s\nType=Application\nCategories=Office;Utility;\nTerminal=false\n' \
-            "$APP" "$APP" > "$APPDIR/$APP.desktop"
+            "$BIN" "$APP" > "$APPDIR/$APP.desktop"
           printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/%s" "$@"\n' \
-            "$APP" > "$APPDIR/AppRun"
+            "$BIN" > "$APPDIR/AppRun"
           chmod +x "$APPDIR/AppRun"
           curl -sSL -o /tmp/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
@@ -177,6 +181,29 @@ jobs:
           sha256sum "$APP-linux-${VERSION}-x86_64.AppImage" \
             > "$APP-linux-${VERSION}-x86_64.AppImage.sha256"
           ls -lh "$APP"-linux-"$VERSION"-x86_64.AppImage*
+      # A package that does not start is not a release. This step launches the
+      # image on a virtual display and fails unless it is still running after 20s.
+      - name: Smoke-test the AppImage
+        run: |
+          set -uo pipefail
+          sudo apt-get install -y xvfb libgtk-3-0 >/dev/null
+          IMG="$(ls "$APP"-linux-*-x86_64.AppImage | head -1)"
+          chmod +x "$IMG"
+          "./$IMG" --appimage-extract >/dev/null
+          BIN="$(sed -n 's|.*exec "$HERE/usr/bin/\([^"]*\)".*|\1|p' squashfs-root/AppRun)"
+          echo "AppRun execs: ${BIN:-<none>}"
+          test -n "$BIN" || { echo "::error::AppRun has no exec line"; exit 1; }
+          test -x "squashfs-root/usr/bin/$BIN" || { echo "::error::AppRun points at a missing binary: $BIN"; exit 1; }
+          test -f "squashfs-root/usr/bin/data/icudtl.dat" || { echo "::error::the bundle lost its data directory"; exit 1; }
+          timeout 40 xvfb-run -a -s "-screen 0 1280x800x24" "./squashfs-root/AppRun" > app.log 2>&1
+          rc=$?
+          echo "exit after the timed run: $rc"
+          tail -20 app.log || true
+          if [ "$rc" -ne 124 ]; then
+            echo "::error::the app exited on its own ($rc) instead of keeping a window"
+            exit 1
+          fi
+          echo "it stayed up for 40s"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
