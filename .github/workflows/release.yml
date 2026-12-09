@@ -262,6 +262,8 @@ jobs:
     needs: [prepare, web, linux, windows, apple, android]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with: {ref: "${{ needs.prepare.outputs.sha }}", fetch-depth: 0}
@@ -321,18 +323,17 @@ jobs:
           cat release-notes.md
 
       - name: Create draft release with assets
-        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd  # v1
-        with:
-          artifacts: "assets/*"
-          tag: ${{ needs.prepare.outputs.tag }}
-          commit: ${{ needs.prepare.outputs.sha }}
-          name: "Mindmap v${{ needs.prepare.outputs.version }}"
-          draft: true
-          artifactErrorsFailBuild: true
-          allowUpdates: true
-          removeArtifacts: true
-          bodyFile: release-notes.md
-          token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          echo "token permissions: $(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions')"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$SHA" --title "Mindmap v$VERSION" --notes-file release-notes.md
+          gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Publish release
         env:
