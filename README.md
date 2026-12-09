@@ -23,6 +23,13 @@ whole section.
 The record in these images is an invented business — a small repair workshop, its crew, its
 clients and its lease. No real person or business appears here.
 
+## Personal and work, one record
+
+Sections carry a profile. A record marks them with `<!-- profile: business -->` in its source
+document; everything else is personal. The top bar switches between **Personal** and **Work**,
+the sidebar and the cards follow, and a claim never appears on the wrong side. `?profile=business`
+in the URL opens a profile directly — useful for a shared link or a bookmark.
+
 ## Read the record behind a sentence
 
 Nothing on the map is a guess the app made on its own. Every line came from a document, and

@@ -1,6 +1,6 @@
 {
-    "name": "pistisai_mindmap",
-    "short_name": "pistisai_mindmap",
+    "name": "Mindmap",
+    "short_name": "Mindmap",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
