@@ -6,9 +6,9 @@ name: build
 # Bump this together with an app change, never on its own.
 
 on:
+  # A tag belongs to release.yml, not here: this workflow is the per-push check.
   push:
     branches: [master]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 

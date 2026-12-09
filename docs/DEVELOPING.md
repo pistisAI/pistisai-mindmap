@@ -83,7 +83,29 @@ the document text is fetched server-side into `sources.json` and rendered as a p
 
 ## CI
 
-`.github/workflows/build.yml` builds web, Linux, Windows, macOS, Android and iOS, and runs
-`flutter analyze` + `flutter test`. Flutter is pinned to the version the app is developed with
-(3.47.9): stable 3.50 deprecates `package:flutter/material.dart` and requires AGP 9.1.1, which is
-an app change, not a CI change.
+`.github/workflows/build.yml` builds web, Linux, Windows, macOS, Android and iOS on every push
+to master and every PR, and runs `flutter analyze` + `flutter test`. Flutter is pinned to the
+version the app is developed with (3.47.9): stable 3.50 deprecates
+`package:flutter/material.dart` and requires AGP 9.1.1, which is an app change, not a CI change.
+
+## Releases
+
+`.github/workflows/release.yml` cuts a release the way the main PistisAI app does:
+
+- **Tag `vX.Y.Z`** — the tag must equal `version:` in `pubspec.yaml`, or the run stops before
+  building anything.
+- **`workflow_dispatch` on master with a version** — writes `version: X.Y.Z+<run number>` into
+  `pubspec.yaml`, commits it, tags `vX.Y.Z`, and releases that commit.
+
+Each platform job produces a versioned asset — `pistisai-mindmap-web-X.Y.Z.zip`,
+`-linux-X.Y.Z-x64.tar.gz` (+ `.sha256`), `-windows-X.Y.Z-x64-portable.zip`,
+`-macos-X.Y.Z-x64.zip`, `-android-X.Y.Z.apk`, `-ios-X.Y.Z.zip` — and the release job refuses to
+publish if any one of them is missing. It then writes `SHA256SUMS`, creates the release as a
+draft, uploads, publishes it, and verifies the published asset count and that every versioned
+filename is present.
+
+To cut one:
+
+```bash
+gh workflow run release.yml -f version=0.2.0
+```

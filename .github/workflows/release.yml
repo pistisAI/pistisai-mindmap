@@ -1,0 +1,337 @@
+name: release
+
+# Cuts a release the way the main PistisAI app does: version in pubspec.yaml, a
+# vX.Y.Z tag, one build per platform, then a single GitHub Release whose assets
+# are versioned filenames plus a SHA256SUMS file. The release is created as a
+# draft, uploaded, then published, so a half-uploaded release never goes public.
+#
+#   - push a tag vX.Y.Z            -> builds and publishes that tag
+#   - workflow_dispatch on master  -> bumps pubspec.yaml, commits, tags, publishes
+#
+# Platform jobs must all succeed; the release job refuses to publish when a
+# required asset is missing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the v (e.g. 0.2.0)"
+        required: true
+        type: string
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: 3.47.9
+  APP: pistisai-mindmap
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      sha: ${{ steps.v.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'master' || github.sha }}
+          fetch-depth: 0
+
+      - name: Resolve or bump the version
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "push" ]; then
+            VERSION="${REF_NAME#v}"
+            TAG="$REF_NAME"
+            FILE_VERSION="$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' pubspec.yaml)"
+            if [ "$VERSION" != "$FILE_VERSION" ]; then
+              echo "::error::tag $TAG does not match pubspec version $FILE_VERSION"
+              exit 1
+            fi
+          else
+            [ "$REF_NAME" = "master" ] || { echo "::error::dispatch runs on master only"; exit 1; }
+            [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+              echo "::error::version must look like 1.2.3"; exit 1; }
+            VERSION="$INPUT_VERSION"
+            TAG="v$VERSION"
+            git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && {
+              echo "::error::tag $TAG already exists"; exit 1; }
+            BUILD="${GITHUB_RUN_NUMBER}"
+            sed -i -E "s/^version: .*/version: ${VERSION}+${BUILD}/" pubspec.yaml
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -am "release: ${VERSION}"
+            git push origin master
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  web:
+    name: Web
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ needs.prepare.outputs.sha }}"}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build web --release --base-href /
+      - name: Package
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          set -euo pipefail
+          cd build/web && zip -qry "../../$APP-web-${VERSION}.zip" . && cd ../..
+          ls -lh "$APP-web-${VERSION}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: ${{ env.APP }}-web-*.zip
+
+  linux:
+    name: Linux
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ needs.prepare.outputs.sha }}"}
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: Package
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d)"; mkdir -p "$STAGE/$APP"
+          cp -r build/linux/x64/release/bundle/. "$STAGE/$APP/"
+          tar -czf "$APP-linux-${VERSION}-x64.tar.gz" -C "$STAGE" "$APP"
+          sha256sum "$APP-linux-${VERSION}-x64.tar.gz" > "$APP-linux-${VERSION}-x64.tar.gz.sha256"
+          ls -lh "$APP-linux-${VERSION}-x64.tar.gz"*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            ${{ env.APP }}-linux-*.tar.gz
+            ${{ env.APP }}-linux-*.tar.gz.sha256
+
+  windows:
+    name: Windows
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ needs.prepare.outputs.sha }}"}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package
+        shell: pwsh
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          $zip = "${env:APP}-windows-${env:VERSION}-x64-portable.zip"
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath $zip
+          Get-Item $zip | Format-List Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ env.APP }}-windows-*.zip
+
+  macos:
+    name: macOS
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ needs.prepare.outputs.sha }}"}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Package
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          set -euo pipefail
+          cd build/macos/Build/Products/Release
+          zip -qry -y "$GITHUB_WORKSPACE/$APP-macos-${VERSION}-x64.zip" *.app
+          ls -lh "$GITHUB_WORKSPACE/$APP-macos-${VERSION}-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: ${{ env.APP }}-macos-*.zip
+
+  android:
+    name: Android
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ needs.prepare.outputs.sha }}"}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - name: Package
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          set -euo pipefail
+          cp build/app/outputs/flutter-apk/app-release.apk "$APP-android-${VERSION}.apk"
+          ls -lh "$APP-android-${VERSION}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: ${{ env.APP }}-android-*.apk
+
+  ios:
+    name: iOS
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ needs.prepare.outputs.sha }}"}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Package
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          set -euo pipefail
+          cd build/ios/iphoneos
+          zip -qry "$GITHUB_WORKSPACE/$APP-ios-${VERSION}.zip" Runner.app
+          ls -lh "$GITHUB_WORKSPACE/$APP-ios-${VERSION}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: ${{ env.APP }}-ios-*.zip
+
+  release:
+    name: Publish release
+    needs: [prepare, web, linux, windows, macos, android, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ needs.prepare.outputs.sha }}", fetch-depth: 0}
+      - uses: actions/download-artifact@v4
+        with: {path: assets, merge-multiple: true}
+
+      - name: Require every platform asset
+        env: {VERSION: "${{ needs.prepare.outputs.version }}"}
+        run: |
+          set -euo pipefail
+          missing=0
+          for f in "$APP-web-${VERSION}.zip" "$APP-linux-${VERSION}-x64.tar.gz" \
+                   "$APP-linux-${VERSION}-x64.tar.gz.sha256" "$APP-windows-${VERSION}-x64-portable.zip" \
+                   "$APP-macos-${VERSION}-x64.zip" "$APP-android-${VERSION}.apk" \
+                   "$APP-ios-${VERSION}.zip"; do
+            if [ -f "assets/$f" ]; then echo "ok   $f"; else echo "::error::missing asset $f"; missing=1; fi
+          done
+          [ "$missing" -eq 0 ] || { echo "refusing to publish a partial release"; exit 1; }
+          cd assets && sha256sum ./* > SHA256SUMS && cat SHA256SUMS
+
+      - name: Release notes
+        env:
+          VERSION: "${{ needs.prepare.outputs.version }}"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PREV="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // "none"' 2>/dev/null || echo none)"
+          {
+            echo "Mindmap v${VERSION}"
+            echo
+            echo "The app, the four README screenshots' record, and nothing else: the release"
+            echo "ships the invented business record (Northwind Repair) so it runs with no data."
+            echo
+            echo "| Platform | File |"
+            echo "|---|---|"
+            echo "| Web | \`$APP-web-${VERSION}.zip\` |"
+            echo "| Linux x64 | \`$APP-linux-${VERSION}-x64.tar.gz\` |"
+            echo "| Windows x64 | \`$APP-windows-${VERSION}-x64-portable.zip\` |"
+            echo "| macOS x64 | \`$APP-macos-${VERSION}-x64.zip\` |"
+            echo "| Android | \`$APP-android-${VERSION}.apk\` |"
+            echo "| iOS (unsigned) | \`$APP-ios-${VERSION}.zip\` |"
+            echo
+            echo "Checksums: \`SHA256SUMS\`. Imported into PistisAI, the desktop build loads a"
+            echo "host's \`graph.json\`; adding \`?demo=1\` to the web build shows the demo record."
+            echo
+            echo "### Changes"
+            if [ "$PREV" != "none" ] && [ -n "$PREV" ]; then
+              echo "Comparing \`$PREV\` → \`v${VERSION}\`"
+              echo
+              git log --oneline --no-merges "$PREV"..HEAD | head -40 | sed 's/^/- /'
+            else
+              echo "(first release)"
+            fi
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: Create draft release with assets
+        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd  # v1
+        with:
+          artifacts: "assets/*"
+          tag: ${{ needs.prepare.outputs.tag }}
+          commit: ${{ needs.prepare.outputs.sha }}
+          name: "Mindmap v${{ needs.prepare.outputs.version }}"
+          draft: true
+          artifactErrorsFailBuild: true
+          allowUpdates: true
+          removeArtifacts: true
+          bodyFile: release-notes.md
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+      - name: Verify published assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 12); do
+            N="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length' 2>/dev/null || echo 0)"
+            [ "${N:-0}" -ge 8 ] && break
+            sleep 10
+          done
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq '"draft=\(.isDraft) assets=\(.assets|length)", (.assets[].name)'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '[.assets[].name] | map(select(test("-'"$VERSION"'"))) | length' \
+            | grep -qx 7 || { echo "::error::a versioned asset is missing"; exit 1; }

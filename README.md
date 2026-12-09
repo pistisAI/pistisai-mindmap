@@ -52,12 +52,13 @@ balance. Filter by period, month or category, or search a description.
   says so instead of implying it is current.
 - **Yours only.** The files stay on your machine. The app reads them and draws them.
 
-## Trying it
+## Downloading
 
-Mindmap is in development. There is no installer or download yet.
+Every release is built by CI and published under
+[Releases](https://github.com/pistisAI/pistisai-mindmap/releases): web (zip), Linux x64,
+Windows x64 portable, macOS x64, Android APK and iOS (unsigned), with `SHA256SUMS` beside them.
 
-- **Web:** served by your own machine next to the record it draws.
-- **Desktop:** Linux and Windows builds are produced by this repository's CI.
+Mindmap is in development, so expect rough edges.
 
 Adding `?demo=1` to the address shows the invented record with a `demo data` chip beside the
 title — the same data as the images above — so you can look around without any records of your
