@@ -90,8 +90,11 @@ the dialog writes the choice to `<config>/pistisai-mindmap/server.json`.
 - **Bundle re-rooting.** The web build is made for `/`, so `index.html` is rewritten on the way
   out: `<base href="/s/<token>/">` and absolute `href`/`src` get the prefix. Relative paths keep
   working through the base href.
-- **Data.** `graph.json` and `sources.json` are read from the directory the app runs in (or
-  `PISTISAI_MINDMAP_DATA`); `app-version.json` is generated per request so a client can poll it.
+- **Data.** `graph.json` and `sources.json` come from `recordDirectory()`
+  (`lib/src/record_path_io.dart`): `PISTISAI_MINDMAP_DATA`, else the working directory when it
+  holds a `graph.json`, else `~/.hermes/share/map` — the map the agent compiles. With none of
+  those the app shows the empty state. `app-version.json` is generated per request so a client
+  can poll it.
 - **Read-only and private-only.** GET/HEAD only; loopback, RFC1918, link-local and IPv6 ULA
   source addresses are answered, everything else gets 403; paths are refused outside the web
   root, including encoded traversal.
@@ -132,9 +135,9 @@ be behind the newest `v*` tag.
   building anything.
 
 Each platform job produces a versioned asset — `pistisai-mindmap-web-X.Y.Z.zip`,
-`-linux-X.Y.Z-x64.tar.gz` (+ `.sha256`), `-windows-X.Y.Z-x64-portable.zip`,
-`-macos-X.Y.Z-x64.zip`, `-android-X.Y.Z.apk`, `-ios-X.Y.Z.zip` — and the release job refuses to
-publish if any one of them is missing. It then writes `SHA256SUMS`, creates the release as a
+`-linux-X.Y.Z-x86_64.AppImage` (+ `.sha256`), `-linux-X.Y.Z-x64.tar.gz` (+ `.sha256`),
+`-windows-X.Y.Z-x64-portable.zip`, `-macos-X.Y.Z-x64.zip`, `-android-X.Y.Z.apk`,
+`-ios-X.Y.Z.zip` — and the release job refuses to publish if any one of them is missing. It then writes `SHA256SUMS`, creates the release as a
 draft, uploads, publishes it, and verifies the published asset count and that every versioned
 filename is present.
 

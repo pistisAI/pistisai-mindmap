@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import '../record_path_io.dart';
+
 /// Serves the app's own Flutter web build, and the record it draws, on the local
 /// network. Off by default; every start mints a fresh token, so a URL that was
 /// shared yesterday is dead after a restart.
@@ -39,8 +41,7 @@ class LocalWebServer {
       );
     }
     _webRoot = resolvedWebRoot;
-    _dataDir = dataDir ??
-        Directory(Platform.environment['PISTISAI_MINDMAP_DATA'] ?? Directory.current.path);
+    _dataDir = dataDir ?? recordDirectory() ?? Directory.current;
     _token = _mintToken();
 
     Object? lastError;

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'src/fetch.dart';
 import 'src/open.dart';
+import 'src/record_path.dart';
 import 'src/server/web_server.dart';
 import 'src/url.dart';
 
@@ -191,7 +192,7 @@ class GraphData {
 
   GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount);
 
-  static String get _liveUrl => Uri.base.resolve('graph.json').toString();
+  static Uri get _liveUri => recordUri('graph.json') ?? Uri.base.resolve('graph.json');
 
   /// `?demo=1` pins the invented record. Screenshots and the public demo then
   /// never depend on a host's graph.json being absent or unreadable.
@@ -199,9 +200,9 @@ class GraphData {
 
   /// Thrown when no `graph.json` exists beside the app. The app shows an empty
   /// state; it never substitutes the invented record for someone's own.
-  static Future<GraphData> load({bool forceDemo = false}) async {
+  static Future<GraphData> load({bool forceDemo = false, Uri? record}) async {
     var demo = forceDemo || demoRequested;
-    String? raw = demo ? null : await fetchText(_liveUrl);
+    String? raw = demo ? null : await fetchText((record ?? _liveUri).toString());
     if (raw == null || raw.length < 200) {
       if (!demo) throw const NoRecordFound();
       raw = await rootBundle.loadString('data/graph.sample.json');
@@ -293,15 +294,18 @@ class SourceDoc {
 
   bool get ok => error == null && text.trim().isNotEmpty;
 
-  static Future<Map<String, SourceDoc>> load({bool demo = false}) async {
-    var raw = demo ? null : await fetchText(Uri.base.resolve('sources.json').toString());
-    if (raw == null || raw.length < 40) {
-      if (!demo) return {};
+  static Future<Map<String, SourceDoc>> load({bool demo = false, Uri? record}) async {
+    String? raw;
+    if (demo) {
       try {
         raw = await rootBundle.loadString('data/sources.sample.json');
       } catch (_) {
         return {};
       }
+    } else {
+      raw = await fetchText(
+          (record ?? recordUri('sources.json') ?? Uri.base.resolve('sources.json')).toString());
+      if (raw == null || raw.length < 40) return {};
     }
     try {
       final j = jsonDecode(raw) as Map<String, dynamic>;
