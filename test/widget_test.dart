@@ -274,6 +274,19 @@ void main() {
     }
   });
 
+  testWidgets('first run asks about the skill, not about installing the app', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: SetupWizard(onDone: (_) {})));
+    await tester.pumpAndSettle();
+    expect(find.text('Set up your map'), findsOneWidget);
+    expect(find.text('WHERE THE RECORD LIVES'), findsOneWidget);
+    expect(find.text('WHICH HARNESS KEEPS IT'), findsOneWidget);
+    expect(find.textContaining('Install the skill and builder'), findsOneWidget);
+    expect(find.textContaining('local network'), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
+    expect(find.textContaining('install the app'), findsNothing,
+        reason: 'the wizard is the skill setup; it must not present itself as an app installer');
+  });
+
   testWidgets('the top bar switches between personal and work', (tester) async {
     String? picked;
     await tester.pumpWidget(MaterialApp(
