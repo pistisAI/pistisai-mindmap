@@ -287,6 +287,19 @@ void main() {
         reason: 'the wizard is the skill setup; it must not present itself as an app installer');
   });
 
+  testWidgets('every lens that has two ways to see its data offers the switch', (tester) async {
+    final data = await GraphData.load(forceDemo: true);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PeopleLens(data: data, profile: 'personal'))));
+    await tester.pumpAndSettle();
+    expect(find.text('Cards'), findsOneWidget);
+    expect(find.text('Graph'), findsOneWidget);
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: data, profile: 'personal'))));
+    await tester.pumpAndSettle();
+    expect(find.text('Cards'), findsOneWidget, reason: 'the map draws sections as cards by default');
+    expect(find.text('Graph'), findsOneWidget);
+  });
+
   testWidgets('the top bar switches between personal and work', (tester) async {
     String? picked;
     await tester.pumpWidget(MaterialApp(

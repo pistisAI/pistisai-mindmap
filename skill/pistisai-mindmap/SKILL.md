@@ -125,6 +125,17 @@ Markers are comments in the record; they change how the map is drawn, never what
 Dates are never parsed out of prose. If the record does not say `as-of`, the claim has no date and
 nothing is guessed.
 
+## Two ways to read a lens
+
+The Map and People lenses each carry a **Cards | Graph** switch. Cards are for reading one
+section or one person; the graph is for seeing shape — sections sized by claim count and joined
+where they cite the same document, people sized by how often the record names them and joined
+where one claim named two of them. `?view=graph` deep-links into the drawing
+(`?tab=people&view=graph` for the people graph).
+
+A graph with no lines is a true answer, not a bug: it means the record never put those two
+things in the same place. Never synthesise an edge to make the picture look busier.
+
 ## People, and the lines between them
 
 A person is named by a `**Name** — role` bullet. Their *count* is how many claims name them,

@@ -45,6 +45,16 @@ they appeared together, with the number of times and the claims that prove it.
   `<!-- agent keeps: 9, 10 -->`, the app marks those sections with a thin gold edge and names the
   keeper in the sidebar. No marker, no keeper: the app does not assume who is holding the record.
 
+**Two ways to read it.** Every lens with two honest readings has a **Cards | Graph** switch:
+
+- **Map** — cards for reading a section; the graph draws sections as nodes sized by claim count,
+  with a line wherever two sections cite the same document.
+- **People** — cards for reading a person; the graph draws people as nodes sized by how often the
+  record names them, with a line wherever one claim named two of them.
+
+Both views are linkable: `?view=graph` opens straight into the drawing, and `?tab=people&view=graph`
+into the people graph. Budget keeps its panels, which are already charts.
+
 The full design — including what is deliberately *not* drawn — is in
 [`docs/DESIGN-cartography.md`](docs/DESIGN-cartography.md).
 

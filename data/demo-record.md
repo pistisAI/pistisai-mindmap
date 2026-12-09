@@ -51,7 +51,8 @@
 
 ## 5. Work and capacity
 
-**Sources:** [Client list — sample](https://example.com/demo/client-list)
+
+**Sources:** [Client list — sample](https://example.com/demo/client-list) · [Operations notes — sample](https://example.com/demo/operations-notes)
 
 - The bench is booked about a week ahead; counter diagnostics are done the same day.
 - Two jobs are on hold waiting for the parts order that arrives Thursday.
