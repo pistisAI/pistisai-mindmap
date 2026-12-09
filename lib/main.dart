@@ -8,6 +8,7 @@ import 'src/fetch.dart';
 import 'src/open.dart';
 import 'src/record_path.dart';
 import 'src/server/web_server.dart';
+import 'src/setup/setup.dart';
 import 'src/url.dart';
 
 // ── tokens ────────────────────────────────────────────────────────────────────
@@ -418,7 +419,10 @@ class SourceDoc {
 }
 
 class Shell extends StatefulWidget {
-  const Shell({super.key});
+  /// `showSetup` exists for tests and for embedding: the real app asks for first-run
+  /// setup, while a test asserts the map's own behaviour without writing settings.
+  final bool showSetup;
+  const Shell({super.key, this.showSetup = true});
   @override
   State<Shell> createState() => _ShellState();
 }
@@ -434,11 +438,15 @@ class _ShellState extends State<Shell> {
   bool _sharing = false;
   bool _forceDemo = false;
   String _profile = 'personal';
+  late bool _needSetup = widget.showSetup && setupNeeded();
+  String? _recordDir;
 
   @override
   void initState() {
     super.initState();
-    _future = GraphData.load(forceDemo: _forceDemo);
+    final saved = readSettings();
+    if (saved['record'] is String) _recordDir = saved['record'] as String;
+    _future = GraphData.load(forceDemo: _forceDemo, record: _recordUri);
     SourceDoc.load(demo: _demo).then((v) {
       if (mounted) setState(() => _sources = v);
     });
@@ -452,6 +460,11 @@ class _ShellState extends State<Shell> {
     if (!_demo) _poll = Timer.periodic(const Duration(seconds: 30), (_) => _checkVersion());
     _restoreSharing();
   }
+
+  /// The record the wizard chose, when it chose one; otherwise the app falls back
+  /// to its normal lookup (env var, working directory, then the harness map).
+  Uri? get _recordUri =>
+      _recordDir == null ? null : Uri.file('$_recordDir/graph.json');
 
   /// The server is off unless the owner turned it on; when they did, that
   /// choice is remembered and the server comes back with the app.
@@ -493,6 +506,18 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
+    if (_needSetup) {
+      return SetupWizard(onDone: (recordDir) {
+        setState(() {
+          _needSetup = false;
+          _recordDir = recordDir;
+          _future = GraphData.load(forceDemo: _forceDemo, record: _recordUri);
+        });
+        SourceDoc.load(demo: _demo, record: _recordUri).then((v) {
+          if (mounted) setState(() => _sources = v);
+        });
+      });
+    }
     return FutureBuilder<GraphData>(
       future: _future,
       builder: (context, snap) {
@@ -612,6 +637,10 @@ class TopBar extends StatelessWidget {
     final built = generated.isEmpty
         ? ''
         : 'built ${generated.split('T').last.substring(0, 5)}';
+    // On a narrow window the bar keeps the wordmark, the switch and the tabs; the
+    // build time and the record title step aside instead of overflowing.
+    final width = MediaQuery.maybeOf(context)?.size.width ?? 1200;
+    final narrow = width < 980;
     return Container(
       height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -652,7 +681,11 @@ class TopBar extends StatelessWidget {
           const SizedBox(width: 10),
           Container(width: 1, height: 14, color: T.line2),
           const SizedBox(width: 10),
-          Text(title, style: ts(12.5, color: T.muted)),
+          if (!narrow)
+            Flexible(
+              child: Text(title,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(12.5, color: T.muted)),
+            ),
           if (isDemo) ...[
             const SizedBox(width: 10),
             Container(
@@ -696,7 +729,7 @@ class TopBar extends StatelessWidget {
             ),
             const SizedBox(width: 8),
           ],
-          if (built.isNotEmpty) Text(built, style: ts(11.5, color: T.faint)),
+          if (!narrow && built.isNotEmpty) Text(built, style: ts(11.5, color: T.faint)),
           const SizedBox(width: 8),
           Builder(builder: (ctx) {
             return InkWell(
@@ -1401,7 +1434,203 @@ class SectionBlock extends StatelessWidget {
   }
 }
 
-// ── people lens ─────────────────────────────────────────────────────────────
+// ── first-run setup ─────────────────────────────────────────────────────────
+/// First use asks three things about the *skill*, not the app: where the record
+/// lives, which harness keeps it in step, and how it should behave. It writes the
+/// skill and builders into that harness and remembers the answers; it never
+/// invents a record, and it never asks about the owner's life.
+class SetupWizard extends StatefulWidget {
+  final void Function(String recordDir) onDone;
+  const SetupWizard({super.key, required this.onDone});
+  @override
+  State<SetupWizard> createState() => _SetupWizardState();
+}
+
+class _SetupWizardState extends State<SetupWizard> {
+  late final SetupPlan _defaults = defaultPlan();
+  late final TextEditingController _record = TextEditingController(text: _defaults.recordDir);
+  late final TextEditingController _harness = TextEditingController(text: _defaults.harnessDir);
+  late bool _installSkill = _defaults.installSkill;
+  late bool _rebuild = _defaults.rebuildOnOpen;
+  late bool _lan = _defaults.serveLan;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _record.dispose();
+    _harness.dispose();
+    super.dispose();
+  }
+
+  Future<void> _apply() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final result = await applySetup(SetupPlan(
+      recordDir: _record.text.trim(),
+      harnessDir: _harness.text.trim(),
+      installSkill: _installSkill,
+      rebuildOnOpen: _rebuild,
+      serveLan: _lan,
+    ));
+    if (!mounted) return;
+    if (result.ok) {
+      widget.onDone(_record.text.trim());
+    } else {
+      setState(() {
+        _busy = false;
+        _error = result.error;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: T.bg,
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Container(
+                    width: 18,
+                    height: 18,
+                    decoration:
+                        BoxDecoration(color: T.gold, borderRadius: BorderRadius.circular(4)),
+                  ),
+                  const SizedBox(width: 10),
+                  Text('Mindmap', style: ts(13, weight: 600, color: T.ink)),
+                ]),
+                const SizedBox(height: 18),
+                Text('Set up your map', style: ts(22, weight: 600, color: T.ink)),
+                const SizedBox(height: 6),
+                Text(
+                  'Three answers about the skill that keeps this map in step. The app reads the '
+                  'map; the agent writes it. Nothing here is about your records themselves.',
+                  style: ts(12.5, color: T.muted, height: 1.5),
+                ),
+                const SizedBox(height: 20),
+                _field(
+                  label: 'WHERE THE RECORD LIVES',
+                  hint: 'folder holding record.md and graph.json',
+                  controller: _record,
+                ),
+                const SizedBox(height: 14),
+                _field(
+                  label: 'WHICH HARNESS KEEPS IT',
+                  hint: 'agent home holding skills/ and scripts/',
+                  controller: _harness,
+                ),
+                const SizedBox(height: 16),
+                _toggle(
+                  'Install the skill and builder in that harness',
+                  _installSkill,
+                  (v) => setState(() => _installSkill = v),
+                ),
+                _toggle(
+                  'Build the map when the app opens',
+                  _rebuild,
+                  (v) => setState(() => _rebuild = v),
+                ),
+                _toggle(
+                  'Serve the map on the local network (off by default)',
+                  _lan,
+                  (v) => setState(() => _lan = v),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 14),
+                  Text(_error!, style: ts(12, color: T.warn)),
+                ],
+                const SizedBox(height: 20),
+                Row(children: [
+                  InkWell(
+                    onTap: _busy ? null : _apply,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: T.gold,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(_busy ? 'Setting up…' : 'Continue',
+                          style: ts(12.5, weight: 600, color: T.ink)),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Flexible(
+                    child: Text('Settings are kept beside the app, never in the record.',
+                        style: ts(10.5, color: T.faint)),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _field({
+    required String label,
+    required String hint,
+    required TextEditingController controller,
+  }) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: ts(9.5, weight: 600, color: T.faint, track: 0.8)),
+      const SizedBox(height: 6),
+      TextField(
+        controller: controller,
+        style: ts(12.5, color: T.ink),
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: T.card,
+          hintText: hint,
+          hintStyle: ts(12, color: T.faint),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+          border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.line2)),
+          enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.line2)),
+          focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.gold)),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _toggle(String label, bool value, void Function(bool) onChanged) {
+    return InkWell(
+      onTap: () => onChanged(!value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(children: [
+          Container(
+            width: 16,
+            height: 16,
+            decoration: BoxDecoration(
+              color: value ? T.gold : Colors.transparent,
+              border: Border.all(color: value ? T.gold : T.line2),
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: value ? const Icon(Icons.check, size: 11, color: T.ink) : null,
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(label, style: ts(12, color: T.body))),
+        ]),
+      ),
+    );
+  }
+}
+
+
 /// One page per person, built only from claims that name them. The record gives
 /// the name and the role; every line under it is a claim with its own source.
 class PeopleLens extends StatefulWidget {

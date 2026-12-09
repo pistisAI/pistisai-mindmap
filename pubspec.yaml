@@ -23,3 +23,8 @@ flutter:
   assets:
     - data/graph.sample.json
     - data/sources.sample.json
+    # the skill and the builders ship with the app, so first-run setup can put
+    # them in a harness without needing the repository on disk
+    - skill/pistisai-mindmap/SKILL.md
+    - tool/mindmap-graph.py
+    - tool/mindmap-sources.py
