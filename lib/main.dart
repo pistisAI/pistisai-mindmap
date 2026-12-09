@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart';
 
 import 'src/fetch.dart';
 import 'src/open.dart';
+import 'src/server/web_server.dart';
 import 'src/url.dart';
 
 // ── tokens ────────────────────────────────────────────────────────────────────
@@ -173,6 +174,12 @@ class Tx {
   Tx(this.d, this.m, this.desc, this.sub, this.amt, this.bal, this.cat);
 }
 
+class NoRecordFound implements Exception {
+  const NoRecordFound();
+  @override
+  String toString() => 'No record found beside the app.';
+}
+
 class GraphData {
   final String generated;
   final String sourceSha;
@@ -190,10 +197,13 @@ class GraphData {
   /// never depend on a host's graph.json being absent or unreadable.
   static bool get demoRequested => Uri.base.queryParameters['demo'] == '1';
 
-  static Future<GraphData> load() async {
-    var demo = demoRequested;
+  /// Thrown when no `graph.json` exists beside the app. The app shows an empty
+  /// state; it never substitutes the invented record for someone's own.
+  static Future<GraphData> load({bool forceDemo = false}) async {
+    var demo = forceDemo || demoRequested;
     String? raw = demo ? null : await fetchText(_liveUrl);
     if (raw == null || raw.length < 200) {
+      if (!demo) throw const NoRecordFound();
       raw = await rootBundle.loadString('data/graph.sample.json');
       demo = true;
     }
@@ -286,6 +296,7 @@ class SourceDoc {
   static Future<Map<String, SourceDoc>> load({bool demo = false}) async {
     var raw = demo ? null : await fetchText(Uri.base.resolve('sources.json').toString());
     if (raw == null || raw.length < 40) {
+      if (!demo) return {};
       try {
         raw = await rootBundle.loadString('data/sources.sample.json');
       } catch (_) {
@@ -327,16 +338,36 @@ class _ShellState extends State<Shell> {
   Timer? _poll;
   String? _sig;
   final bool _demo = GraphData.demoRequested;
+  bool _sharing = false;
+  bool _forceDemo = false;
 
   @override
   void initState() {
     super.initState();
-    _future = GraphData.load();
+    _future = GraphData.load(forceDemo: _forceDemo);
     SourceDoc.load(demo: _demo).then((v) {
       if (mounted) setState(() => _sources = v);
     });
     if (Uri.base.queryParameters['tab'] == 'budget') _tab = 1;
     if (!_demo) _poll = Timer.periodic(const Duration(seconds: 30), (_) => _checkVersion());
+    _restoreSharing();
+  }
+
+  /// The server is off unless the owner turned it on; when they did, that
+  /// choice is remembered and the server comes back with the app.
+  Future<void> _restoreSharing() async {
+    try {
+      final s = await localWebServer.settings();
+      if (s['enabled'] == true) {
+        await localWebServer.start();
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _sharing = localWebServer.running);
+  }
+
+  Future<void> _openShare() async {
+    await showDialog<void>(context: context, builder: (_) => const ShareDialog());
+    if (mounted) setState(() => _sharing = localWebServer.running);
   }
 
   @override
@@ -369,7 +400,12 @@ class _ShellState extends State<Shell> {
           return Scaffold(
             body: Center(
               child: snap.hasError
-                  ? Text('could not load graph.json', style: ts(13, color: T.neg))
+                  ? NoRecordView(onDemo: () {
+                      setState(() {
+                        _forceDemo = true;
+                        _future = GraphData.load(forceDemo: true);
+                      });
+                    })
                   : const SizedBox(
                       width: 18,
                       height: 18,
@@ -394,8 +430,10 @@ class _ShellState extends State<Shell> {
                 },
                 title: (g.meta['title'] ?? 'Mindmap').toString(),
                 isDemo: g.isDemo,
+                sharing: _sharing,
+                onShare: _openShare,
                 generated: g.generated,
-                onReload: () => setState(() => _future = GraphData.load()),
+                onReload: () => setState(() => _future = GraphData.load(forceDemo: _forceDemo)),
               ),
               Expanded(
                 child: IndexedStack(
@@ -420,6 +458,8 @@ class TopBar extends StatelessWidget {
   final VoidCallback onHome;
   final String title;
   final bool isDemo;
+  final bool sharing;
+  final VoidCallback onShare;
   final String generated;
   final VoidCallback onReload;
 
@@ -430,6 +470,8 @@ class TopBar extends StatelessWidget {
     required this.onHome,
     required this.title,
     this.isDemo = false,
+    this.sharing = false,
+    required this.onShare,
     required this.generated,
     required this.onReload,
   });
@@ -494,7 +536,34 @@ class TopBar extends StatelessWidget {
           const Spacer(),
           Segmented(labels: const ['Map', 'Budget'], index: tab, onChanged: onTab),
           const Spacer(),
+          if (sharing) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                border: Border.all(color: T.gold.withValues(alpha: 0.5)),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text('LAN', style: ts(9.5, color: T.gold)),
+            ),
+            const SizedBox(width: 8),
+          ],
           if (built.isNotEmpty) Text(built, style: ts(11.5, color: T.faint)),
+          const SizedBox(width: 8),
+          Builder(builder: (ctx) {
+            return InkWell(
+              onTap: onShare,
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  border: Border.all(color: T.line),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Icon(Icons.lan_outlined, size: 15, color: sharing ? T.gold : T.muted),
+              ),
+            );
+          }),
           const SizedBox(width: 8),
           Builder(builder: (ctx) {
             return InkWell(
@@ -2031,4 +2100,201 @@ class MonthBars extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant MonthBars old) => old.rows.length != rows.length;
+}
+
+// ── empty state ──────────────────────────────────────────────────────────────
+/// Shown when there is no `graph.json` beside the app. Deliberately says so
+/// instead of drawing the invented record as if it were the owner's.
+class NoRecordView extends StatelessWidget {
+  final VoidCallback onDemo;
+  const NoRecordView({super.key, required this.onDemo});
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.description_outlined, size: 26, color: T.muted),
+          const SizedBox(height: 12),
+          Text('No record yet', style: ts(16, weight: 600, color: T.ink)),
+          const SizedBox(height: 8),
+          Text(
+            'Mindmap draws a record that already exists on this machine. Put graph.json beside '
+            'the app — the file the host writes — and reload. Nothing is invented or fetched '
+            'from elsewhere.',
+            textAlign: TextAlign.center,
+            style: ts(12.5, color: T.muted),
+          ),
+          const SizedBox(height: 14),
+          TextButton(
+            onPressed: onDemo,
+            child: Text('Show the demo record', style: ts(12.5, color: T.gold)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── share over the local network ─────────────────────────────────────────────
+/// Off by default. Turning it on starts the in-process server that serves this
+/// app's own web build and the record it draws, reachable only from private
+/// addresses and only through the token in the link shown here.
+class ShareDialog extends StatefulWidget {
+  const ShareDialog({super.key});
+  @override
+  State<ShareDialog> createState() => _ShareDialogState();
+}
+
+class _ShareDialogState extends State<ShareDialog> {
+  bool _enabled = false;
+  bool _busy = false;
+  String? _error;
+  late final TextEditingController _port =
+      TextEditingController(text: '${LocalWebServer.defaultPort}');
+  List<String> _urls = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    localWebServer.settings().then((s) {
+      if (!mounted) return;
+      setState(() {
+        _enabled = localWebServer.running || s['enabled'] == true;
+        _port.text = '${s['port'] ?? LocalWebServer.defaultPort}';
+        _urls = localWebServer.urls;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _port.dispose();
+    super.dispose();
+  }
+
+  Future<void> _apply(bool on) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final wanted = int.tryParse(_port.text.trim()) ?? LocalWebServer.defaultPort;
+    try {
+      if (on) {
+        if (localWebServer.running) await localWebServer.stop();
+        await localWebServer.start(port: wanted);
+        _enabled = true;
+      } else {
+        await localWebServer.stop();
+        _enabled = false;
+      }
+      await localWebServer.saveSettings(enabled: _enabled, port: wanted);
+    } catch (e) {
+      _error = '$e';
+      _enabled = localWebServer.running;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _urls = localWebServer.urls;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: T.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(T.rM)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Serve on your network', style: ts(16, weight: 600, color: T.ink)),
+              const SizedBox(height: 6),
+              Text(
+                'Serves this app, and the record it is drawing, read-only to other devices on '
+                'your network. Off by default. The link is regenerated every time you start it, '
+                'and it stops when you turn it off or quit.',
+                style: ts(12, color: T.muted),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Switch(
+                    value: _enabled,
+                    onChanged: _busy ? null : _apply,
+                    activeThumbColor: T.gold,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(_enabled ? 'Serving' : 'Off', style: ts(12.5, color: T.body)),
+                  const Spacer(),
+                  SizedBox(
+                    width: 90,
+                    child: TextField(
+                      controller: _port,
+                      enabled: !_enabled && !_busy,
+                      keyboardType: TextInputType.number,
+                      style: ts(12.5, color: T.body),
+                      decoration: const InputDecoration(
+                        labelText: 'port',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: ts(11.5, color: T.neg)),
+              ],
+              if (_urls.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('LINKS', style: ts(9.5, color: T.faint)),
+                const SizedBox(height: 6),
+                for (final u in _urls)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: SelectableText(u, style: ts(11.5, color: T.gold, mono: true)),
+                        ),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: u));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Link copied', style: ts(12, color: T.ink)),
+                                backgroundColor: T.surface,
+                                duration: const Duration(seconds: 2),
+                              ),
+                            );
+                          },
+                          child: const Icon(Icons.copy_rounded, size: 14, color: T.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 18),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text('Close', style: ts(12.5, color: T.muted)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

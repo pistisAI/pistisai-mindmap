@@ -125,12 +125,15 @@ jobs:
         with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
       - run: flutter pub get
       - run: flutter build linux --release
+      # The desktop app serves this bundle on the LAN; it must sit beside the binary.
+      - run: flutter build web --release --base-href /
       - name: Package
         env: {VERSION: "${{ needs.prepare.outputs.version }}"}
         run: |
           set -euo pipefail
           STAGE="$(mktemp -d)"; mkdir -p "$STAGE/$APP"
           cp -r build/linux/x64/release/bundle/. "$STAGE/$APP/"
+          cp -r build/web "$STAGE/$APP/webapp"
           tar -czf "$APP-linux-${VERSION}-x64.tar.gz" -C "$STAGE" "$APP"
           sha256sum "$APP-linux-${VERSION}-x64.tar.gz" > "$APP-linux-${VERSION}-x64.tar.gz.sha256"
           ls -lh "$APP-linux-${VERSION}-x64.tar.gz"*
@@ -153,10 +156,12 @@ jobs:
         with: {flutter-version: "${{ env.FLUTTER_VERSION }}"}
       - run: flutter pub get
       - run: flutter build windows --release
+      - run: flutter build web --release --base-href /
       - name: Package
         shell: pwsh
         env: {VERSION: "${{ needs.prepare.outputs.version }}"}
         run: |
+          Copy-Item -Recurse -Force "build/web" "build/windows/x64/runner/Release/webapp"
           $zip = "${env:APP}-windows-${env:VERSION}-x64-portable.zip"
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath $zip
           Get-Item $zip | Format-List Name, Length
@@ -188,10 +193,13 @@ jobs:
           zip -qry -y "$GITHUB_WORKSPACE/$APP-macos-${VERSION}-x64.zip" *.app
       - name: Build iOS (unsigned)
         run: flutter build ios --release --no-codesign
+      - name: Build web bundle for the in-app server
+        run: flutter build web --release --base-href /
       - name: Package iOS
         env: {VERSION: "${{ needs.prepare.outputs.version }}"}
         run: |
           set -euo pipefail
+          cp -r build/web build/macos/Build/Products/Release/*.app/Contents/MacOS/webapp
           cd build/ios/iphoneos
           zip -qry "$GITHUB_WORKSPACE/$APP-ios-${VERSION}.zip" Runner.app
           ls -lh "$GITHUB_WORKSPACE/$APP-macos-"*.zip "$GITHUB_WORKSPACE/$APP-ios-"*.zip

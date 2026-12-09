@@ -27,6 +27,12 @@ GraphData fake() {
 }
 
 void main() {
+  test('no graph.json beside the app is an empty state, never the invented record', () async {
+    // The test runs from the repository root, which has data/graph.sample.json
+    // but no graph.json: this is exactly the fresh-install case.
+    await expectLater(GraphData.load(), throwsA(isA<NoRecordFound>()));
+  });
+
   testWidgets('sidebar rows drive the map: tapping marks the section active', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -134,6 +140,7 @@ void main() {
           tab: 0,
           onTab: (_) {},
           onHome: () => home++,
+          onShare: () {},
           title: 'Demo record',
           generated: '2026-12-08T17:19:00-05:00',
           onReload: () {},
@@ -144,6 +151,24 @@ void main() {
     await tester.tap(find.text('Mindmap'));
     await tester.pumpAndSettle();
     expect(home, 1, reason: 'tapping the wordmark dispatches the home action');
+  });
+
+  testWidgets('with no record it says so, and offers the demo explicitly', (tester) async {
+    var demos = 0;
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: Center(child: NoRecordView(onDemo: () => demos++)))),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('No record yet'), findsOneWidget);
+    expect(find.textContaining('Put graph.json beside'), findsOneWidget);
+    expect(find.textContaining('Nothing is invented'), findsOneWidget);
+    expect(find.text('Northwind Repair'), findsNothing,
+        reason: 'the empty state never shows the invented record');
+
+    await tester.tap(find.text('Show the demo record'));
+    await tester.pumpAndSettle();
+    expect(demos, 1);
   });
 
   testWidgets('budget lens shows the glance strip and the panels', (tester) async {

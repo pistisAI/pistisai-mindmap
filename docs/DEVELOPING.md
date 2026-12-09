@@ -23,7 +23,9 @@ flutter build web --release --base-href /mindmap/
 `/?demo=1` (and `/?demo=1&tab=budget`) loads `data/graph.sample.json` and
 `data/sources.sample.json` from the bundled assets and never requests the host's `graph.json`.
 The bar shows a `demo data` chip. Without the flag the app reads `graph.json` next to
-`index.html` and falls back to the sample only when that file is missing or unreadable.
+`index.html`; when that file is missing it shows "No record yet" and offers the demo — it never
+substitutes the invented record for the owner's, so a fresh install cannot be mistaken for real
+records.
 
 Screenshots are captured from the demo record only:
 
@@ -70,10 +72,35 @@ lib/main.dart          theme tokens, map lens, section page, source page, budget
 lib/src/fetch*.dart    fetch text (web / io)
 lib/src/open*.dart     open a URL in the system browser
 lib/src/url*.dart      keep the address bar in sync with the current page
-data/graph.sample.json invented fallback, also the demo record
+data/graph.sample.json demo record, loaded only with ?demo=1
 test/widget_test.dart  behaviour tests
 tool/screenshots.sh    demo screenshots for the README
 ```
+
+## The local server
+
+`lib/src/server/web_server_io.dart` runs an `HttpServer` inside the desktop app (the web target
+resolves a stub). Off by default: `settings()` returns `enabled: false` on a fresh install, and
+the dialog writes the choice to `<config>/pistisai-mindmap/server.json`.
+
+- **Off by default; remembered once chosen.** Started from the network icon in the bar; the
+  `LAN` chip shows while it is serving.
+- **Token path.** Every request must arrive under `/s/<token>/`; the token is minted per start
+  with `Random.secure()`, so an old link dies when the app restarts.
+- **Bundle re-rooting.** The web build is made for `/`, so `index.html` is rewritten on the way
+  out: `<base href="/s/<token>/">` and absolute `href`/`src` get the prefix. Relative paths keep
+  working through the base href.
+- **Data.** `graph.json` and `sources.json` are read from the directory the app runs in (or
+  `PISTISAI_MINDMAP_DATA`); `app-version.json` is generated per request so a client can poll it.
+- **Read-only and private-only.** GET/HEAD only; loopback, RFC1918, link-local and IPv6 ULA
+  source addresses are answered, everything else gets 403; paths are refused outside the web
+  root, including encoded traversal.
+- **Web root.** `PISTISAI_MINDMAP_WEB`, then `webapp/` beside the executable, then `webapp/` or
+  `build/web/` in the working directory. `tool/bundle_web.sh` builds the web bundle and copies it
+  into the desktop builds; the release workflow does the same before packaging.
+
+`test/web_server_test.dart` covers the token gate, traversal refusal, read-only method handling,
+address filtering and the re-rooted index.
 
 ## Why sources are fetched, not embedded
 
