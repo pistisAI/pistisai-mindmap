@@ -160,7 +160,12 @@ class SectionData {
   /// `personal` or `business` — the switch in the top bar. The record marks it
   /// with `<!-- profile: ... -->` in its source document.
   final String profile;
-  SectionData(this.n, this.title, this.claims, this.sources, {this.profile = 'personal'});
+
+  /// Which lens owns this section: `map` (default), `budget` or `people`. A
+  /// money section marked `budget` is drawn by the budget tab, not as a card.
+  final String lens;
+  SectionData(this.n, this.title, this.claims, this.sources,
+      {this.profile = 'personal', this.lens = 'map'});
 
   String get label {
     final parts = title.split('.');
@@ -207,6 +212,9 @@ class GraphData {
   List<SectionData> inProfile(String profile) =>
       [for (final s in sections) if (s.profile == profile) s];
 
+  List<SectionData> inLens(String lens) =>
+      [for (final s in sections) if (s.lens == lens) s];
+
   GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount);
 
   static Uri get _liveUri => recordUri('graph.json') ?? Uri.base.resolve('graph.json');
@@ -251,6 +259,7 @@ class GraphData {
             .map((s) => {'label': s['label'].toString(), 'url': s['url'].toString()})
             .toList(),
         profile: (sd['profile'] ?? 'personal').toString(),
+        lens: (sd['lens'] ?? 'map').toString(),
       ));
     }
 
@@ -485,7 +494,11 @@ class _ShellState extends State<Shell> {
                         data: g,
                         profile: profile,
                         sources: _sources),
-                    BudgetLens(tx: g.tx),
+                    BudgetLens(
+                        tx: g.tx,
+                        recordSections: [
+                          ...g.inLens('budget').where((s) => s.profile == profile)
+                        ]),
                   ],
                 ),
               ),
@@ -751,12 +764,15 @@ class _MapLensState extends State<MapLens> {
     final page = _page;
     final rows = <int>[
       for (var i = 0; i < widget.data.sections.length; i++)
-        if (widget.data.sections[i].profile == widget.profile) i
+        if (widget.data.sections[i].profile == widget.profile &&
+            widget.data.sections[i].lens == 'map')
+          i
     ];
     final active = rows.contains(_active) ? _active : (rows.isEmpty ? -1 : rows.first);
     final visible = <int>[
       for (var i = 0; i < widget.data.sections.length; i++)
         if (widget.data.sections[i].profile == widget.profile &&
+            widget.data.sections[i].lens == 'map' &&
             (q.isEmpty ||
                 widget.data.sections[i].title.toLowerCase().contains(q) ||
                 widget.data.sections[i].claims.any((c) => c.text.toLowerCase().contains(q))))
@@ -791,7 +807,7 @@ class _MapLensState extends State<MapLens> {
                       onBack: _back,
                       onOpenSource: _openSource,
                     )
-              : widget.data.inProfile(widget.profile).isEmpty
+              : widget.data.inProfile(widget.profile).where((s) => s.lens == 'map').isEmpty
                   ? Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -1313,7 +1329,8 @@ class SectionBlock extends StatelessWidget {
 // ── budget lens ─────────────────────────────────────────────────────────────
 class BudgetLens extends StatefulWidget {
   final List<Tx> tx;
-  const BudgetLens({super.key, required this.tx});
+  final List<SectionData> recordSections;
+  const BudgetLens({super.key, required this.tx, this.recordSections = const []});
   @override
   State<BudgetLens> createState() => _BudgetLensState();
 }
@@ -1485,6 +1502,10 @@ class _BudgetLensState extends State<BudgetLens> {
             band1,
             const SizedBox(height: 12),
             band2,
+            if (widget.recordSections.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _RecordPanel(sections: widget.recordSections),
+            ],
             const SizedBox(height: 14),
             Container(height: 1, color: T.line2),
             _Head(),
@@ -1625,6 +1646,48 @@ class _Panel extends StatelessWidget {
           ...children,
         ],
       ),
+    );
+  }
+}
+
+/// What the record itself says about money: the claims of every section the
+/// record marks `lens: budget`, each with the line it came from. The budget tab
+/// owns money, so those sections no longer appear as map cards.
+class _RecordPanel extends StatelessWidget {
+  final List<SectionData> sections;
+  const _RecordPanel({required this.sections});
+
+  @override
+  Widget build(BuildContext context) {
+    return _Panel(
+      title: 'WHAT THE RECORD SAYS',
+      note: sections.length == 1 ? sections.single.label : '${sections.length} sections',
+      children: [
+        for (final s in sections) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(s.label, style: ts(11, weight: 600, color: T.muted)),
+          ),
+          for (final c in s.claims)
+            Padding(
+              padding: EdgeInsets.only(left: c.depth * 12.0, bottom: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 5, right: 7),
+                    child: Container(
+                        width: 3, height: 3, color: c.depth > 0 ? T.faint : T.gold),
+                  ),
+                  Expanded(child: Text(c.text, style: ts(12, color: T.body, height: 1.45))),
+                  const SizedBox(width: 8),
+                  if (c.source.isNotEmpty)
+                    Text(c.source.split('/').last, style: ts(9, color: T.faint)),
+                ],
+              ),
+            ),
+        ],
+      ],
     );
   }
 }

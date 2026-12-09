@@ -91,8 +91,9 @@ the dialog writes the choice to `<config>/pistisai-mindmap/server.json`.
   out: `<base href="/s/<token>/">` and absolute `href`/`src` get the prefix. Relative paths keep
   working through the base href.
 - **Sections.** Each one carries `n`, `title`, `profile` (`personal` or `business`, taken from
-  `<!-- profile: ... -->` markers in the source document) and `sources`. The app filters the map,
-  the sidebar and the counts by the profile selected in the top bar.
+  `<!-- profile: ... -->` markers in the source document), `lens` (`map` by default, or `budget`
+  from `<!-- lens: budget -->`) and `sources`. Sections owned by the budget lens are not drawn as
+  map cards: the budget tab renders their claims itself, with the line each one came from.
 - **Data.** `graph.json` and `sources.json` come from `recordDirectory()`
   (`lib/src/record_path_io.dart`): `PISTISAI_MINDMAP_DATA`, else the working directory when it
   holds a `graph.json`, else `~/.hermes/share/map` — the map the agent compiles. With none of
