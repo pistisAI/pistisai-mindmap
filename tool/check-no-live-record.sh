@@ -6,15 +6,20 @@
 #
 # Usage: tool/check-no-live-record.sh [build-assets-dir ...]
 # With no arguments it checks git only; pass build output dirs to check bundles.
+#
+# The repository is resolved from this script's own location, never from the
+# caller's working directory — otherwise it audits whatever repo you happen to be
+# standing in and returns a clean bill of health for the wrong tree.
 set -uo pipefail
 
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 status=0
 
-if git ls-files --error-unmatch data/graph.json >/dev/null 2>&1; then
+if git -C "$root" ls-files --error-unmatch data/graph.json >/dev/null 2>&1; then
   echo "::error::data/graph.json is tracked — the live record must stay untracked"
   status=1
 fi
-if git grep -q -I "data/graph.json" -- .gitignore >/dev/null 2>&1; then
+if git -C "$root" grep -q -I "data/graph.json" -- .gitignore >/dev/null 2>&1; then
   echo "ok: .gitignore excludes the live record"
 else
   echo "::error::.gitignore no longer excludes data/graph.json"
