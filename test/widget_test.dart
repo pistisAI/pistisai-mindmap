@@ -231,6 +231,36 @@ void main() {
         reason: 'money belongs to the budget tab, not the map');
   });
 
+  test('a person page is built from claim ids that exist in the record', () async {
+    final dir = await Directory.systemTemp.createTemp('mindmap-people');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}${Platform.pathSeparator}graph.json');
+    await file.writeAsString(jsonEncode({
+      'generated': '2026-12-09T09:00:00-05:00',
+      'source_sha256': 'fixture',
+      'meta': {'title': 'Split record'},
+      'sections': [
+        {'n': '0', 'title': '0. Home', 'profile': 'personal', 'lens': 'map', 'sources': []},
+        {'n': '1', 'title': '1. Legal', 'profile': 'personal', 'lens': 'map', 'sources': []},
+      ],
+      'nodes': [
+        {'id': 's0i0', 'type': 'claim', 'detail': 'Her name is in this line.', 'source': 'doc:1'},
+        {'id': 's1i0', 'type': 'claim', 'detail': 'The lawyer filed it.', 'source': 'doc:2'},
+      ],
+      'people': [
+        {'id': 'p0', 'name': 'Test Person', 'role': 'the mother', 'profile': 'personal',
+         'aliases': ['Test'], 'line': 12, 'claim_ids': ['s0i0', 's1i0'], 'sections': ['s0', 's1']},
+      ],
+      'budget': {'tx': []},
+    }));
+    final g = await GraphData.load(record: file.uri);
+    final p = g.people.single;
+    expect(p.name, 'Test Person');
+    expect(g.claimById(p.claimIds.first)?.text, 'Her name is in this line.');
+    expect(g.sectionById('s1')?.title, contains('Legal'));
+    expect(g.claimById('s9i9'), isNull, reason: 'a dangling id must not invent a claim');
+  });
+
   testWidgets('the top bar switches between personal and work', (tester) async {
     String? picked;
     await tester.pumpWidget(MaterialApp(
