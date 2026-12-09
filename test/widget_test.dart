@@ -220,6 +220,17 @@ void main() {
         reason: 'claims never cross the profile line');
   });
 
+  test('a section the record marks lens: budget is not a map card', () {
+    final sections = <SectionData>[
+      SectionData('0', '0. Right now', [Claim('two invoices', 'doc:1', 0)], const [], lens: 'map'),
+      SectionData('1', '1. Money', [Claim('cash 10,896.76', 'doc:2', 0)], const [], lens: 'budget'),
+    ];
+    final g = GraphData('now', 'fixture', const {}, sections, const [], 2);
+    expect(g.inLens('budget').single.title, contains('Money'));
+    expect(g.inLens('map').single.title, contains('Right now'),
+        reason: 'money belongs to the budget tab, not the map');
+  });
+
   testWidgets('the top bar switches between personal and work', (tester) async {
     String? picked;
     await tester.pumpWidget(MaterialApp(
