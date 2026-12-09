@@ -71,6 +71,32 @@ balance. Filter by period, month or category, or search a description.
   says so instead of implying it is current.
 - **Yours only.** The files stay on your machine. The app reads them and draws them.
 
+## Install it in a harness
+
+The app is the view; the skill is what keeps the record in step with the agent that
+maintains it. One command puts both halves where a harness looks for them:
+
+```sh
+python3 tool/install.py                      # into ~/.hermes (Hermes default)
+python3 tool/install.py --harness-dir PATH   # any harness with skills/ and scripts/
+python3 tool/install.py --dry-run            # say what would change
+```
+
+It copies `skill/pistisai-mindmap/SKILL.md`, `tool/mindmap-graph.py` and
+`tool/mindmap-sources.py`, and creates the record directory. It never writes a record:
+an empty map is the honest starting state. Existing files are kept unless `--force`
+is given, so a re-run cannot overwrite a skill you have edited.
+
+Then build the graph from your record and open the app at it:
+
+```sh
+python3 ~/.hermes/scripts/mindmap-graph.py --md path/to/record.md
+PISTISAI_MINDMAP_DATA=~/.hermes/share/map pistisai-mindmap
+```
+
+The builder writes `graph.json` **beside the record it read**, so building a sample
+can never overwrite another instance's map.
+
 ## Downloading
 
 Every release is built by CI and published under
