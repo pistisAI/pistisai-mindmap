@@ -140,7 +140,9 @@ be behind the newest `v*` tag.
 Each platform job produces a versioned asset — `pistisai-mindmap-web-X.Y.Z.zip`,
 `-linux-X.Y.Z-x86_64.AppImage` (+ `.sha256`), `-linux-X.Y.Z-x64.tar.gz` (+ `.sha256`),
 `-windows-X.Y.Z-x64-portable.zip`, `-macos-X.Y.Z-x64.zip`, `-android-X.Y.Z.apk`,
-`-ios-X.Y.Z.zip` — and the release job refuses to publish if any one of them is missing. It then writes `SHA256SUMS`, creates the release as a
+`-ios-X.Y.Z.zip` — and the release job refuses to publish if any one of them is missing.
+The Linux job also launches the AppImage it just built on a virtual display and fails the
+release if the image exits on its own — a package that does not start is not an asset. It then writes `SHA256SUMS`, creates the release as a
 draft, uploads, publishes it, and verifies the published asset count and that every versioned
 filename is present.
 
