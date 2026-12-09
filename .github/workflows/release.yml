@@ -269,7 +269,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          PREV="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // "none"' 2>/dev/null || echo none)"
+          PREV="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --exclude-drafts \
+                    --json tagName --jq '.[0].tagName // empty' 2>/dev/null || true)"
+          [[ "$PREV" =~ ^v[0-9] ]] || PREV="none"
           {
             echo "Mindmap v${VERSION}"
             echo
