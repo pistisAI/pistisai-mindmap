@@ -156,7 +156,11 @@ class SectionData {
   final String title;
   final List<Claim> claims;
   final List<Map<String, String>> sources;
-  SectionData(this.n, this.title, this.claims, this.sources);
+
+  /// `personal` or `business` — the switch in the top bar. The record marks it
+  /// with `<!-- profile: ... -->` in its source document.
+  final String profile;
+  SectionData(this.n, this.title, this.claims, this.sources, {this.profile = 'personal'});
 
   String get label {
     final parts = title.split('.');
@@ -189,6 +193,19 @@ class GraphData {
   final List<Tx> tx;
   final int claimCount;
   bool isDemo = false;
+
+  /// The profiles present in the record, in document order: usually
+  /// `personal` and `business`.
+  List<String> get profiles {
+    final seen = <String>[];
+    for (final s in sections) {
+      if (!seen.contains(s.profile)) seen.add(s.profile);
+    }
+    return seen;
+  }
+
+  List<SectionData> inProfile(String profile) =>
+      [for (final s in sections) if (s.profile == profile) s];
 
   GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount);
 
@@ -233,6 +250,7 @@ class GraphData {
             .cast<Map<String, dynamic>>()
             .map((s) => {'label': s['label'].toString(), 'url': s['url'].toString()})
             .toList(),
+        profile: (sd['profile'] ?? 'personal').toString(),
       ));
     }
 
@@ -262,6 +280,8 @@ class GraphData {
     )..isDemo = demo;
   }
 }
+
+String profileLabel(String p) => p == 'business' ? 'Work' : 'Personal';
 
 String money(num v, {int dec = 2}) {
   final neg = v < 0;
@@ -344,6 +364,7 @@ class _ShellState extends State<Shell> {
   final bool _demo = GraphData.demoRequested;
   bool _sharing = false;
   bool _forceDemo = false;
+  String _profile = 'personal';
 
   @override
   void initState() {
@@ -353,6 +374,8 @@ class _ShellState extends State<Shell> {
       if (mounted) setState(() => _sources = v);
     });
     if (Uri.base.queryParameters['tab'] == 'budget') _tab = 1;
+    final wantProfile = Uri.base.queryParameters['profile'];
+    if (wantProfile != null && wantProfile.isNotEmpty) _profile = wantProfile;
     if (!_demo) _poll = Timer.periodic(const Duration(seconds: 30), (_) => _checkVersion());
     _restoreSharing();
   }
@@ -419,12 +442,26 @@ class _ShellState extends State<Shell> {
           );
         }
         final g = snap.data!;
+        final profiles = g.profiles;
+        final profile = profiles.contains(_profile)
+            ? _profile
+            : (profiles.isEmpty ? 'personal' : profiles.first);
         return Scaffold(
           body: Column(
             children: [
               TopBar(
                 tab: _tab,
                 onTab: (i) => setState(() => _tab = i),
+                profiles: profiles,
+                profile: profile,
+                onProfile: (p) {
+                  setState(() {
+                    _profile = p;
+                    _tab = 0;
+                    _homeTick++;
+                  });
+                  setUrl(p == 'personal' ? '.' : '?profile=$p');
+                },
                 onHome: () {
                   setState(() {
                     _tab = 0;
@@ -443,7 +480,11 @@ class _ShellState extends State<Shell> {
                 child: IndexedStack(
                   index: _tab,
                   children: [
-                    MapLens(key: ValueKey('map-$_homeTick'), data: g, sources: _sources),
+                    MapLens(
+                        key: ValueKey('map-$_homeTick'),
+                        data: g,
+                        profile: profile,
+                        sources: _sources),
                     BudgetLens(tx: g.tx),
                   ],
                 ),
@@ -466,6 +507,9 @@ class TopBar extends StatelessWidget {
   final VoidCallback onShare;
   final String generated;
   final VoidCallback onReload;
+  final List<String> profiles;
+  final String profile;
+  final void Function(String) onProfile;
 
   const TopBar({
     super.key,
@@ -478,7 +522,12 @@ class TopBar extends StatelessWidget {
     required this.onShare,
     required this.generated,
     required this.onReload,
+    this.profiles = const [],
+    this.profile = 'personal',
+    this.onProfile = _noProfile,
   });
+
+  static void _noProfile(String _) {}
 
   @override
   Widget build(BuildContext context) {
@@ -538,6 +587,14 @@ class TopBar extends StatelessWidget {
             ),
           ],
           const Spacer(),
+          if (profiles.length > 1) ...[
+            Segmented(
+              labels: [for (final p in profiles) profileLabel(p)],
+              index: profiles.indexOf(profile).clamp(0, profiles.length - 1),
+              onChanged: (i) => onProfile(profiles[i]),
+            ),
+            const SizedBox(width: 10),
+          ],
           Segmented(labels: const ['Map', 'Budget'], index: tab, onChanged: onTab),
           const Spacer(),
           if (sharing) ...[
@@ -634,8 +691,9 @@ class Segmented extends StatelessWidget {
 // ── map lens ────────────────────────────────────────────────────────────────
 class MapLens extends StatefulWidget {
   final GraphData data;
+  final String profile;
   final Map<String, SourceDoc> sources;
-  const MapLens({super.key, required this.data, this.sources = const {}});
+  const MapLens({super.key, required this.data, required this.profile, this.sources = const {}});
   @override
   State<MapLens> createState() => _MapLensState();
 }
@@ -691,11 +749,17 @@ class _MapLensState extends State<MapLens> {
   Widget build(BuildContext context) {
     final q = _q.toLowerCase();
     final page = _page;
+    final rows = <int>[
+      for (var i = 0; i < widget.data.sections.length; i++)
+        if (widget.data.sections[i].profile == widget.profile) i
+    ];
+    final active = rows.contains(_active) ? _active : (rows.isEmpty ? -1 : rows.first);
     final visible = <int>[
       for (var i = 0; i < widget.data.sections.length; i++)
-        if (q.isEmpty ||
-            widget.data.sections[i].title.toLowerCase().contains(q) ||
-            widget.data.sections[i].claims.any((c) => c.text.toLowerCase().contains(q)))
+        if (widget.data.sections[i].profile == widget.profile &&
+            (q.isEmpty ||
+                widget.data.sections[i].title.toLowerCase().contains(q) ||
+                widget.data.sections[i].claims.any((c) => c.text.toLowerCase().contains(q))))
           i
     ];
 
@@ -708,7 +772,8 @@ class _MapLensState extends State<MapLens> {
             data: widget.data,
             onQ: (v) => setState(() => _q = v),
             visible: visible,
-            active: _active,
+            rows: rows,
+            active: active,
             onGo: _open,
           ),
         ),
@@ -726,7 +791,22 @@ class _MapLensState extends State<MapLens> {
                       onBack: _back,
                       onOpenSource: _openSource,
                     )
-              : LayoutBuilder(
+              : widget.data.inProfile(widget.profile).isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.workspaces_outline, size: 22, color: T.faint),
+                          const SizedBox(height: 10),
+                          Text('Nothing in the ${profileLabel(widget.profile).toLowerCase()} profile yet',
+                              style: ts(13, color: T.muted)),
+                          const SizedBox(height: 4),
+                          Text('Sections appear here once the record has them.',
+                              style: ts(11.5, color: T.faint)),
+                        ],
+                      ),
+                    )
+                  : LayoutBuilder(
             builder: (context, constraints) {
               final cols = constraints.maxWidth > 1180
                   ? 3
@@ -824,6 +904,7 @@ class Sidebar extends StatelessWidget {
   final GraphData data;
   final void Function(String) onQ;
   final List<int> visible;
+  final List<int> rows;
   final int active;
   final void Function(int) onGo;
 
@@ -832,6 +913,7 @@ class Sidebar extends StatelessWidget {
     required this.data,
     required this.onQ,
     required this.visible,
+    required this.rows,
     required this.active,
     required this.onGo,
   });
@@ -881,8 +963,8 @@ class Sidebar extends StatelessWidget {
               children: [
                 Text('SECTIONS', style: ts(10, weight: 600, color: T.faint, track: 0.7)),
                 const Spacer(),
-                if (visible.length != data.sections.length)
-                  Text('${visible.length} of ${data.sections.length}',
+                if (visible.length != rows.length)
+                  Text('${visible.length} of ${rows.length}',
                       style: ts(9.5, color: T.gold)),
               ],
             ),
@@ -890,8 +972,9 @@ class Sidebar extends StatelessWidget {
           const SizedBox(height: 6),
           Expanded(
             child: ListView.builder(
-              itemCount: data.sections.length,
-              itemBuilder: (_, i) {
+              itemCount: rows.length,
+              itemBuilder: (_, k) {
+                final i = rows[k];
                 final s = data.sections[i];
                 final on = i == active;
                 final dim = !visible.contains(i);

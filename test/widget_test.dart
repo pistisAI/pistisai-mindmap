@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -44,7 +45,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake()))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal'))));
     await tester.pumpAndSettle();
 
     Text row(String label) => tester.widget<Text>(
@@ -63,7 +64,7 @@ void main() {
   });
 
   testWidgets('a card is a summary and opens its own page', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake()))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal'))));
     await tester.pumpAndSettle();
 
     // the grid summarises: claim 4 of a 6-claim section is not on the card
@@ -99,7 +100,7 @@ void main() {
       ),
     };
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: MapLens(data: data, sources: sources)),
+      home: Scaffold(body: MapLens(data: data, profile: 'personal', sources: sources)),
     ));
     await tester.pumpAndSettle();
 
@@ -117,7 +118,7 @@ void main() {
   });
 
   testWidgets('sidebar filter narrows the index', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake()))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal'))));
     await tester.pumpAndSettle();
     // no counter when nothing is filtered
     expect(find.text('12/12'), findsNothing);
@@ -191,5 +192,56 @@ void main() {
     expect(find.text('IN / OUT BY MONTH'), findsOneWidget);
     expect(find.text('TOP PAYEES'), findsOneWidget);
     expect(find.text('LARGEST EXPENSES'), findsOneWidget);
+  });
+
+  test('a record carries profiles, and each one holds only its own sections', () async {
+    final dir = await Directory.systemTemp.createTemp('mindmap-profile');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}${Platform.pathSeparator}graph.json');
+    await file.writeAsString(jsonEncode({
+      'generated': '2026-12-08T09:00:00-05:00',
+      'source_sha256': 'fixture',
+      'meta': {'title': 'Split record'},
+      'sections': [
+        {'n': '0', 'title': '0. Home', 'profile': 'personal', 'sources': []},
+        {'n': '1', 'title': '1. The shop', 'profile': 'business', 'sources': []},
+      ],
+      'nodes': [
+        {'id': 's0i1', 'type': 'claim', 'detail': 'a personal claim', 'source': 'doc:1'},
+        {'id': 's1i1', 'type': 'claim', 'detail': 'a work claim', 'source': 'doc:2'},
+      ],
+      'budget': {'tx': []},
+    }));
+    final g = await GraphData.load(record: file.uri);
+    expect(g.profiles, ['personal', 'business']);
+    expect(g.inProfile('personal').single.title, contains('Home'));
+    expect(g.inProfile('business').single.claims.single.text, 'a work claim');
+    expect(g.inProfile('personal').single.claims.single.text, 'a personal claim',
+        reason: 'claims never cross the profile line');
+  });
+
+  testWidgets('the top bar switches between personal and work', (tester) async {
+    String? picked;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TopBar(
+          tab: 0,
+          onTab: (_) {},
+          onHome: () {},
+          title: 'Mindmap',
+          onShare: () {},
+          generated: '',
+          onReload: () {},
+          profiles: const ['personal', 'business'],
+          profile: 'personal',
+          onProfile: (p) => picked = p,
+        ),
+      ),
+    ));
+    expect(find.text('Personal'), findsOneWidget);
+    expect(find.text('Work'), findsOneWidget);
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(picked, 'business');
   });
 }

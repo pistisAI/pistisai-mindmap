@@ -90,6 +90,9 @@ the dialog writes the choice to `<config>/pistisai-mindmap/server.json`.
 - **Bundle re-rooting.** The web build is made for `/`, so `index.html` is rewritten on the way
   out: `<base href="/s/<token>/">` and absolute `href`/`src` get the prefix. Relative paths keep
   working through the base href.
+- **Sections.** Each one carries `n`, `title`, `profile` (`personal` or `business`, taken from
+  `<!-- profile: ... -->` markers in the source document) and `sources`. The app filters the map,
+  the sidebar and the counts by the profile selected in the top bar.
 - **Data.** `graph.json` and `sources.json` come from `recordDirectory()`
   (`lib/src/record_path_io.dart`): `PISTISAI_MINDMAP_DATA`, else the working directory when it
   holds a `graph.json`, else `~/.hermes/share/map` — the map the agent compiles. With none of
