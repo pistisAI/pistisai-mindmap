@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pistisai_mindmap/main.dart';
-import 'package:pistisai_mindmap/src/cartography.dart';
+import 'package:pistisai_mindmap/src/cartography_3d.dart';
 
 // Test fixtures only — the source strings are labels, not citations to real lines.
 GraphData fake() {
@@ -334,21 +334,20 @@ void main() {
           ts(size, weight: weight?.value ?? 400, color: color ?? T.body),
     );
 
-    test('layout is deterministic and stays inside the frame', () {
-      final one = layoutCartography(nodes, edges);
-      final two = layoutCartography(nodes, edges);
+    test('layout is deterministic and stays inside the cube', () {
+      final one = layoutCartography3(nodes, edges);
+      final two = layoutCartography3(nodes, edges);
       expect(one, two);
-      for (final p in one.values) {
-        expect(p.dx, inInclusiveRange(0.07, 0.93));
-        expect(p.dy, inInclusiveRange(0.07, 0.93));
+      for (final at in one.values) {
+        expect(at.x, inInclusiveRange(-0.5, 0.5));
+        expect(at.y, inInclusiveRange(-0.5, 0.5));
+        expect(at.z, inInclusiveRange(-0.5, 0.5));
       }
     });
 
     test('two nodes joined by a line end up closer than two that are not', () {
-      final p = layoutCartography(nodes, edges);
-      final joined = (p['a']! - p['b']!).distance;
-      final apart = (p['a']! - p['c']!).distance;
-      expect(joined, lessThan(apart));
+      final p = layoutCartography3(nodes, edges);
+      expect(p['a']!.distanceTo(p['b']!), lessThan(p['a']!.distanceTo(p['c']!)));
     });
 
     testWidgets('clicking a node expands it, and the panel can open the page', (tester) async {
@@ -362,6 +361,7 @@ void main() {
               nodes: nodes,
               edges: edges,
               theme: theme,
+              autoRotate: false,
               onOpen: (id) => opened = id,
               inspector: (node) => TextButton(
                 onPressed: () => opened = node.id,
@@ -372,8 +372,9 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      final at = layoutCartography(nodes, edges)['a']!;
-      await tester.tapAt(Offset(at.dx * 800, at.dy * 600));
+      final at = projectPoint(layoutCartography3(nodes, edges)['a']!,
+          yaw: -0.35, pitch: 0.32, size: const Size(800, 600));
+      await tester.tapAt(at);
       await tester.pumpAndSettle();
       expect(find.text('Open page'), findsOneWidget, reason: 'a click expands the node first');
       expect(opened, isNull, reason: 'a click must not navigate on its own');
@@ -382,7 +383,7 @@ void main() {
       expect(opened, 'a');
     });
 
-    testWidgets('a node can be dragged off where the layout put it', (tester) async {
+    testWidgets('dragging orbits the camera', (tester) async {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: SizedBox(
@@ -392,17 +393,19 @@ void main() {
               nodes: nodes,
               edges: edges,
               theme: theme,
+              autoRotate: false,
               onOpen: (_) {},
             ),
           ),
         ),
       ));
       await tester.pumpAndSettle();
-      final at = layoutCartography(nodes, edges)['a']!;
-      final start = Offset(at.dx * 800, at.dy * 600);
+      final start = projectPoint(layoutCartography3(nodes, edges)['a']!,
+          yaw: -0.35, pitch: 0.32, size: const Size(800, 600));
       await tester.dragFrom(start, const Offset(120, 80));
       await tester.pumpAndSettle();
-      // the drag must not throw, and the app must still be drawing the map
+      // in 3D a drag orbits the camera rather than moving a node: it must not throw,
+      // and the drawing must still be there afterwards
       expect(find.byType(CustomPaint), findsWidgets);
       expect(tester.takeException(), isNull);
     });

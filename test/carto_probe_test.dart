@@ -1,41 +1,39 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pistisai_mindmap/src/cartography.dart';
+import 'package:pistisai_mindmap/src/cartography_3d.dart';
+
+// The demo record's people, in the cube: spread out, and the two who share a claim
+// closest. This is the geometry the screenshots show.
 
 void main() {
-  test('probe: geometry of the demo graphs', () {
-    const people = [
-      CartoNode(id: 'p0', label: 'Dana', weight: 2),
-      CartoNode(id: 'p1', label: 'Marc', weight: 0),
-      CartoNode(id: 'p2', label: 'Priya', weight: 1),
-      CartoNode(id: 'p3', label: 'Yves', weight: 2),
+  test('the demo people graph is spread and the joined pair is closest', () {
+    const nodes = [
+      CartoNode(id: 'p0', label: 'Dana', weight: 4, kind: 'person'),
+      CartoNode(id: 'p1', label: 'Marc', weight: 5, kind: 'person'),
+      CartoNode(id: 'p2', label: 'Priya', weight: 4, kind: 'person'),
+      CartoNode(id: 'p3', label: 'Yves', weight: 4, kind: 'person'),
+      CartoNode(id: 'p4', label: 'Simone', weight: 5, kind: 'person'),
+      CartoNode(id: 'p5', label: 'Tiago', weight: 2, kind: 'person'),
+      CartoNode(id: 'p6', label: 'Aline', weight: 3, kind: 'person'),
+      CartoNode(id: 'p7', label: 'Normand', weight: 2, kind: 'person'),
     ];
-    const peopleEdges = [CartoEdge('p0', 'p3', weight: 1)];
-    final sections = [
-      for (var i = 0; i < 11; i++) CartoNode(id: 's$i', label: 'S$i', weight: (i % 5).toDouble()),
+    const edges = [
+      CartoEdge('p0', 'p3', weight: 2),
+      CartoEdge('p1', 'p4', weight: 2),
+      CartoEdge('p2', 'p5', weight: 1),
+      CartoEdge('p6', 'p7', weight: 1),
     ];
-    const sectionEdges = [CartoEdge('s1', 's5', weight: 1)];
+    final p = layoutCartography3(nodes, edges);
 
-    for (final (name, nds, eds) in [
-      ('people', people, peopleEdges),
-      ('sections', sections, sectionEdges),
-    ]) {
-      final p = layoutCartography(nds, eds);
-      double minPair = 1, maxPair = 0;
-      final pts = p.values.toList();
-      for (var i = 0; i < pts.length; i++) {
-        for (var j = i + 1; j < pts.length; j++) {
-          final d = (pts[i] - pts[j]).distance;
-          if (d < minPair) minPair = d;
-          if (d > maxPair) maxPair = d;
-        }
+    final pts = p.values.toList();
+    var maxPair = 0.0;
+    for (var i = 0; i < pts.length; i++) {
+      for (var j = i + 1; j < pts.length; j++) {
+        if (pts[i].distanceTo(pts[j]) > maxPair) maxPair = pts[i].distanceTo(pts[j]);
       }
-      final xs = pts.map((e) => e.dx).toList()..sort();
-      final ys = pts.map((e) => e.dy).toList()..sort();
-      // ignore: avoid_print
-      print('$name: n=${pts.length} minPair=${minPair.toStringAsFixed(3)} '
-          'maxPair=${maxPair.toStringAsFixed(3)} '
-          'spanX=${(xs.last - xs.first).toStringAsFixed(3)} '
-          'spanY=${(ys.last - ys.first).toStringAsFixed(3)}');
     }
+    expect(maxPair, greaterThan(0.5), reason: 'eight names need the whole cube');
+
+    expect(p['p0']!.distanceTo(p['p3']!), lessThan(p['p0']!.distanceTo(p['p2']!)));
+    expect(p['p1']!.distanceTo(p['p4']!), lessThan(p['p1']!.distanceTo(p['p5']!)));
   });
 }
