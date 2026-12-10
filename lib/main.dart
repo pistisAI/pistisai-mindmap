@@ -233,6 +233,25 @@ class CoMention {
   String? other(String id) => id == a ? b : (id == b ? a : null);
 }
 
+/// One raw edge exactly as the builder wrote it into `graph.json["edges"]`: the two
+/// ends, the relation type, its weight, the claims that support it (for the one
+/// honest inference, co-occurrence), and its provenance. The involvement lens groups
+/// these straight off the store — no second serialised copy exists for it.
+class GraphEdge {
+  final String from;
+  final String to;
+  final String type;
+  final double weight;
+  final List<String> claims;
+  final String? source;
+  final String? confidence;
+  const GraphEdge(this.from, this.to, this.type,
+      {this.weight = 1, this.claims = const [], this.source, this.confidence});
+
+  /// The id at the far end when looking from [id], or null when [id] is not an end.
+  String? other(String id) => id == from ? to : (id == to ? from : null);
+}
+
 /// One concept the record marked as its own thing (`<!-- entity: ... -->`), with
 /// its declared kind and the section it sits in.
 class EntityNode {
@@ -330,6 +349,16 @@ class GraphData {
   final List<EntityNode> entities;
   final List<Proposal> proposals;
 
+  /// Every edge the builder wrote, kept whole so a view can project over
+  /// `nodes` + `edges` (the involvement lens) rather than a second copy.
+  final List<GraphEdge> edges;
+
+  /// Relation type -> its display word, resolved from the vocabulary: `owes` ->
+  /// `owes`, `part_of` -> `part of`, `evidenced_by` -> `evidenced by`, and the
+  /// co-occurrence reads `mentioned with`. A type the vocabulary does not name
+  /// falls back to the token.
+  final Map<String, String> relationLabels;
+
   /// The profiles present in the record, in document order: usually
   /// `personal` and `business`.
   List<String> get profiles {
@@ -355,7 +384,9 @@ class GraphData {
       this.subjectMentions = 0,
       this.typeRegistry,
       this.entities = const [],
-      this.proposals = const []});
+      this.proposals = const [],
+      this.edges = const [],
+      this.relationLabels = const {}});
 
   /// `s2i5` is the sixth claim of the third section: the builder names them by
   /// position, so the id is enough to find both the claim and its section.
@@ -373,6 +404,42 @@ class GraphData {
     final s = int.parse(m.group(1)!);
     return s < sections.length ? sections[s] : null;
   }
+
+  /// Every edge touching [id], grouped by relation type in first-seen order. A
+  /// projection computed here, not a structure the builder serialised: the
+  /// involvement lens reads `nodes` + `edges`, so nothing is a second copy.
+  Map<String, List<GraphEdge>> linksFrom(String id) {
+    final out = <String, List<GraphEdge>>{};
+    for (final e in edges) {
+      if (e.from == id || e.to == id) {
+        out.putIfAbsent(e.type, () => []).add(e);
+      }
+    }
+    return out;
+  }
+
+  /// A display label for any node id the graph carries, or null when it names
+  /// nothing here: claims read as their text, and sections, entities, people, the
+  /// subject and the agent read as their names.
+  String? labelFor(String id) {
+    if (id == 'me') return subject;
+    final claim = claimById(id);
+    if (claim != null) return claim.text;
+    final section = sectionById(id);
+    if (section != null) return section.label;
+    for (final e in entities) {
+      if (e.id == id) return e.label;
+    }
+    for (final p in people) {
+      if (p.id == id) return p.name;
+    }
+    if (id == 'a0' && agent != null) return agent!.name;
+    return null;
+  }
+
+  /// The vocabulary's word for a relation type, or the bare token when it does
+  /// not know the type.
+  String relationLabel(String type) => relationLabels[type] ?? type;
 
   /// `Uri.base` reads the process's working directory and throws when that
   /// directory no longer exists (a deleted folder, an unmounted volume). Startup
@@ -526,11 +593,61 @@ class GraphData {
             (raw['status'] ?? 'proposed').toString(),
           ),
       ],
+      edges: [
+        for (final raw in (j['edges'] as List? ?? const []).cast<Map<String, dynamic>>())
+          GraphEdge(
+            (raw['from'] ?? '').toString(),
+            (raw['to'] ?? '').toString(),
+            (raw['type'] ?? '').toString(),
+            weight: (raw['weight'] as num?)?.toDouble() ?? 1,
+            claims: [for (final c in (raw['claims'] as List? ?? const [])) c.toString()],
+            source: raw['source']?.toString(),
+            confidence: raw['confidence']?.toString(),
+          ),
+      ],
+      relationLabels: _relationLabels(j),
     )..isDemo = demo;
   }
 }
 
+/// Relation type -> display word, read off the resolved vocabulary rather than
+/// hard-coded: the relation verbs and the one dashed co-occurrence both name
+/// themselves there, so the involvement lens inherits the record's own words.
+Map<String, String> _relationLabels(Map<String, dynamic> j) {
+  final vocab =
+      j['vocabulary'] is Map ? (j['vocabulary'] as Map).cast<String, dynamic>() : null;
+  final out = <String, String>{};
+  if (vocab == null) return out;
+  for (final r in (vocab['relation_types'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+    final type = (r['type'] ?? '').toString();
+    if (type.isEmpty) continue;
+    out[type] = (r['label'] ?? type).toString();
+  }
+  final co = vocab['cooccurrence'];
+  if (co is Map) {
+    final type = (co['type'] ?? 'co_mentions').toString();
+    out[type] = (co['label'] ?? 'mentioned with').toString();
+  }
+  return out;
+}
+
 String profileLabel(String p) => p == 'business' ? 'Work' : 'Personal';
+
+/// Which tab a page URL asks for, or null when it names none. Map, People,
+/// Budget and Untyped use `?tab=`; the involvement lens uses `?view=involves`
+/// (its `?select=<id>` rides alongside). One place, so a new tab is one line.
+int? tabFromQuery(Map<String, String> query) {
+  if (query['view'] == 'involves') return 4;
+  switch (query['tab']) {
+    case 'budget':
+      return 2;
+    case 'people':
+      return 1;
+    case 'untyped':
+      return 3;
+  }
+  return null;
+}
 
 /// A claim's source, as short as it can be while staying checkable: the line number.
 /// The file is named once per panel instead of once per claim — forty repeats of the
@@ -640,12 +757,9 @@ class _ShellState extends State<Shell> {
     SourceDoc.load(demo: _demo).then((v) {
       if (mounted) setState(() => _sources = v);
     });
-    if (GraphData.query['tab'] == 'budget') {
-      _tab = 2;
-    } else if (GraphData.query['tab'] == 'people') {
-      _tab = 1;
-    } else if (GraphData.query['tab'] == 'untyped') {
-      _tab = 3;
+    final wantTab = tabFromQuery(GraphData.query);
+    if (wantTab != null) {
+      _tab = wantTab;
     }
     final wantProfile = GraphData.query['profile'];
     if (wantProfile != null && wantProfile.isNotEmpty) _profile = wantProfile;
@@ -782,6 +896,7 @@ class _ShellState extends State<Shell> {
                           ...g.inLens('budget').where((s) => s.profile == profile)
                         ]),
                     UntypedLens(data: g, profile: profile),
+                    InvolvesLens(data: g, profile: profile),
                   ],
                 ),
               ),
@@ -910,7 +1025,7 @@ class TopBar extends StatelessWidget {
           Flexible(
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Segmented(labels: const ['Map', 'People', 'Budget', 'Untyped'], index: tab, onChanged: onTab),
+              child: Segmented(labels: const ['Map', 'People', 'Budget', 'Untyped', 'Involves'], index: tab, onChanged: onTab),
             ),
           ),
           const Spacer(),
@@ -2555,6 +2670,272 @@ class _ProposalCard extends StatelessWidget {
           ]),
         ),
         ConfidenceBadge(confidence: p.status),
+      ]),
+    );
+  }
+}
+
+// ── involvement lens ────────────────────────────────────────────────────────
+/// One thing the record can answer "who and what is involved" about: an entity, a
+/// person, the subject, the agent, or a section the record declared as an entity.
+class _Thing {
+  final String id;
+  final String label;
+  const _Thing(this.id, this.label);
+}
+
+/// The involvement lens: pick one thing and see every link out of it, grouped by
+/// relation, each with its weight and the claim that supports it. A pure projection
+/// over `nodes` + `edges` — nothing here was serialised for it, and a thing with no
+/// links says so in one honest line instead of drawing a phantom edge.
+class InvolvesLens extends StatefulWidget {
+  final GraphData data;
+  final String profile;
+  const InvolvesLens({super.key, required this.data, required this.profile});
+  @override
+  State<InvolvesLens> createState() => _InvolvesLensState();
+}
+
+class _InvolvesLensState extends State<InvolvesLens> {
+  String _q = '';
+  String? _selected;
+
+  List<_Thing> get _things {
+    final out = <_Thing>[];
+    // the subject first: a reader looks for themselves before anyone else
+    if (widget.data.subject != null) out.add(_Thing('me', widget.data.subject!));
+    for (final p in widget.data.people) {
+      if (p.profile == widget.profile) out.add(_Thing(p.id, p.name));
+    }
+    if (widget.data.agent != null) out.add(_Thing('a0', widget.data.agent!.name));
+    for (final e in widget.data.entities) {
+      if (e.profile == widget.profile) out.add(_Thing(e.id, e.label));
+    }
+    for (var i = 0; i < widget.data.sections.length; i++) {
+      final s = widget.data.sections[i];
+      if (s.profile == widget.profile && s.kind != null && s.kind!.isNotEmpty) {
+        out.add(_Thing('s$i', s.label));
+      }
+    }
+    return out;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final want = GraphData.query['select'];
+    if (want != null && want.isNotEmpty) _selected = want;
+  }
+
+  /// The claims that support one link: the `co_mentions` claim ids, plus a claim at
+  /// either end when that end is not the thing being shown as the link's far side.
+  List<Claim> _supports(GraphEdge e, String otherId) {
+    final out = <Claim>[];
+    for (final cid in e.claims) {
+      final c = widget.data.claimById(cid);
+      if (c != null) out.add(c);
+    }
+    for (final end in [e.from, e.to]) {
+      if (end == otherId) continue;
+      final c = widget.data.claimById(end);
+      if (c != null) out.add(c);
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final things = _things;
+    final q = _q.toLowerCase();
+    final shown = [
+      for (final t in things)
+        if (q.isEmpty || t.label.toLowerCase().contains(q)) t
+    ];
+    // a `?select=` that names nothing falls back to "nothing selected", not a phantom
+    final selected = things.where((t) => t.id == _selected).firstOrNull;
+    final links =
+        selected == null ? const <String, List<GraphEdge>>{} : widget.data.linksFrom(selected.id);
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(width: 230, child: _sidebar(shown, selected)),
+        Container(width: 1, color: T.line),
+        Expanded(
+          child: Column(children: [
+            LensBar(
+              title: 'Involves',
+              count: selected == null
+                  ? '${things.length} ${things.length == 1 ? 'thing' : 'things'}'
+                  : '${links.values.fold<int>(0, (a, l) => a + l.length)} links',
+              onBack: selected == null ? null : () => setState(() => _selected = null),
+            ),
+            Expanded(child: _body(selected, links)),
+          ]),
+        ),
+      ],
+    );
+  }
+
+  Widget _sidebar(List<_Thing> shown, _Thing? selected) {
+    return Container(
+      color: T.card,
+      padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            onChanged: (v) => setState(() => _q = v),
+            style: ts(12.5, color: T.ink),
+            cursorHeight: 14,
+            decoration: InputDecoration(
+              isDense: true,
+              filled: true,
+              fillColor: T.bg,
+              hintText: 'Filter',
+              hintStyle: ts(12.5, color: T.faint),
+              prefixIcon: const Icon(Icons.search_rounded, size: 14, color: T.faint),
+              prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 0),
+              contentPadding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.line2)),
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.line2)),
+              focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.gold)),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(children: [
+            Text('THINGS', style: ts(10, weight: 600, color: T.faint, track: 0.7)),
+            const Spacer(),
+            Text('${shown.length}', style: ts(9.5, color: T.gold)),
+          ]),
+          const SizedBox(height: 6),
+          Expanded(
+            child: ListView.builder(
+              itemCount: shown.length,
+              itemBuilder: (_, i) {
+                final t = shown[i];
+                final on = t.id == selected?.id;
+                return InkWell(
+                  onTap: () => setState(() => _selected = t.id),
+                  borderRadius: BorderRadius.circular(5),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
+                    margin: const EdgeInsets.symmetric(vertical: 1),
+                    decoration: BoxDecoration(
+                      color: on ? T.surface : Colors.transparent,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(t.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: ts(12, color: on ? T.ink : T.body, weight: on ? 500 : 400)),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body(_Thing? selected, Map<String, List<GraphEdge>> links) {
+    if (selected == null) {
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.hub_outlined, size: 22, color: T.faint),
+          const SizedBox(height: 10),
+          Text('Pick a thing to see who and what is involved in it',
+              style: ts(13, color: T.muted)),
+          const SizedBox(height: 4),
+          Text('Every link below is read from the record — none are invented.',
+              style: ts(11.5, color: T.faint)),
+        ]),
+      );
+    }
+    if (links.isEmpty) {
+      // A graph with no lines is a true answer: one honest line, never a drawn edge.
+      return Center(
+        child:
+            Text('${selected.label} has no links in the record.', style: ts(13, color: T.muted)),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 48),
+      children: [
+        for (final entry in links.entries) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              Text(widget.data.relationLabel(entry.key).toUpperCase(),
+                  style: ts(9.5, weight: 600, color: T.faint, track: 0.8)),
+              const SizedBox(width: 8),
+              Text('${entry.value.length} ${entry.value.length == 1 ? 'link' : 'links'}',
+                  style: ts(9.5, color: T.faint)),
+            ]),
+          ),
+          for (final e in entry.value) _link(selected, e),
+          const SizedBox(height: 10),
+        ],
+      ],
+    );
+  }
+
+  Widget _link(_Thing selected, GraphEdge e) {
+    final otherId = e.other(selected.id)!;
+    final otherLabel = widget.data.labelFor(otherId) ?? otherId;
+    final supports = _supports(e, otherId);
+    final weight = e.weight > 1 ? '×${e.weight.toInt()}' : '';
+    String? provenance;
+    if (supports.isEmpty) {
+      final otherClaim = widget.data.claimById(otherId);
+      if (otherClaim != null) {
+        provenance = otherClaim.source.isEmpty ? null : lineRef(otherClaim.source);
+      } else if (e.source != null && e.source!.isNotEmpty) {
+        provenance = lineRef(e.source!);
+      }
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: T.card,
+        border: Border.all(color: T.line),
+        borderRadius: BorderRadius.circular(T.rS),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Text(otherLabel,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: ts(12.5, weight: 600, color: T.ink)),
+          ),
+          if (weight.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            Text(weight, style: ts(9.5, color: T.gold)),
+          ],
+          if (provenance != null) ...[
+            const SizedBox(width: 8),
+            Text(provenance, style: ts(9.5, color: T.faint)),
+          ],
+        ]),
+        for (final c in supports)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 5, right: 7),
+                child: Container(width: 3, height: 3, color: T.gold),
+              ),
+              Expanded(child: Text(c.text, style: ts(11.5, color: T.body, height: 1.4))),
+              const SizedBox(width: 8),
+              if (c.source.isNotEmpty) Text(lineRef(c.source), style: ts(9, color: T.faint)),
+            ]),
+          ),
       ]),
     );
   }
