@@ -157,6 +157,7 @@ def parse(path):
         if tm and cur is not None:
             cur["kind"] = tm.group(1).lower()
             cur["kind_confidence"] = "stated"
+            cur["kind_line"] = i
             continue
         if s.startswith("## "):
             title = re.sub(r"^##\s*", "", s)
@@ -416,17 +417,24 @@ def validate_kinds(sections, vocabulary, md_path):
     """A declared kind must be in the resolved vocabulary, or the build stops.
 
     A silent grey fallback would put a lie on the map — the owner typing a new kind
-    must be told, not shown a dot the palette does not explain.
+    must be told, not shown a dot the palette does not explain. The error names the
+    file and the line so a one-line fix is not a search.
     """
     known = {e["type"] for e in vocabulary.get("entity_types", [])}
+    file = os.path.basename(md_path)
     for sec in sections:
-        declared = [(sec.get("kind"), sec.get("line"))]
+        # A `<!-- type: ... -->` under a heading carries its own line; the
+        # section's own line is the heading, which would point at the wrong
+        # place in the error.
+        if sec.get("kind"):
+            declared = [(sec.get("kind"), sec.get("kind_line") or sec.get("line"))]
+        else:
+            declared = []
         declared += [(e.get("kind"), e.get("line")) for e in sec.get("entities", [])]
         for kind, line in declared:
             if kind and kind not in known:
                 raise SystemExit(
-                    f"unknown kind {kind!r} in {os.path.basename(md_path)}:{line} "
-                    f"(known: {', '.join(sorted(known))})"
+                    f"{file}:{line}: kind {kind!r} is not in the vocabulary"
                 )
 
 
@@ -487,6 +495,7 @@ def main(argv=None):
     if tx_path and os.path.exists(tx_path):
         tx = json.load(open(tx_path, encoding="utf-8"))
     payload = {
+        "schema": "pistisai.graph/1",
         "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "source": os.path.basename(md_path),
         "source_sha256": hashlib.sha256(md.encode()).hexdigest()[:16],

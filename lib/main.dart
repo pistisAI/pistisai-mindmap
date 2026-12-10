@@ -278,7 +278,28 @@ class NoRecordFound implements Exception {
   String toString() => 'No record found beside the app.';
 }
 
+/// Thrown when the loaded graph carries a `schema` the loader does not know. A
+/// newer builder talking to an older app, or vice versa, is not a silent
+/// reinterpretation — both versions are named so the upgrade is visible.
+class UnknownGraphSchema implements Exception {
+  final String? found;
+  final String expected;
+  const UnknownGraphSchema({this.found, required this.expected});
+  @override
+  String toString() =>
+      'unknown graph schema: found ${found ?? '(none)'}, expected $expected';
+}
+
 class GraphData {
+  /// The schema this loader accepts. Anything else is refused with a message
+  /// naming both versions, not silently reinterpreted.
+  static const String knownSchema = 'pistisai.graph/1';
+
+  /// The graph schema this build was written for. Older or newer graphs are
+  /// refused by `load`, not silently reinterpreted — a builder change must not
+  /// change the picture without saying so.
+  final String? schema;
+
   final String generated;
   final String sourceSha;
   final Map<String, dynamic> meta;
@@ -326,7 +347,8 @@ class GraphData {
       [for (final s in sections) if (s.lens == lens) s];
 
   GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount,
-      {this.people = const [],
+      {this.schema,
+      this.people = const [],
       this.coMentions = const [],
       this.agent,
       this.subject,
@@ -382,6 +404,10 @@ class GraphData {
       demo = true;
     }
     final j = jsonDecode(raw) as Map<String, dynamic>;
+    final foundSchema = j['schema']?.toString();
+    if (foundSchema != knownSchema) {
+      throw UnknownGraphSchema(found: foundSchema, expected: knownSchema);
+    }
     final nodes = (j['nodes'] as List).cast<Map<String, dynamic>>();
     final declared = (j['sections'] as List).cast<Map<String, dynamic>>();
 
@@ -436,6 +462,7 @@ class GraphData {
       sections,
       tx,
       nodes.where((n) => n['type'] == 'claim').length,
+      schema: foundSchema,
       people: [
         for (final raw in (j['people'] as List? ?? const []).cast<Map<String, dynamic>>())
           Person(
