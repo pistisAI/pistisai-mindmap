@@ -254,10 +254,15 @@ void main() {
       'nodes': [
         {'id': 's0i0', 'type': 'claim', 'detail': 'Her name is in this line.', 'source': 'doc:1'},
         {'id': 's1i0', 'type': 'claim', 'detail': 'The lawyer filed it.', 'source': 'doc:2'},
-      ],
-      'people': [
-        {'id': 'p0', 'name': 'Test Person', 'role': 'the mother', 'profile': 'personal',
-         'aliases': ['Test'], 'line': 12, 'claim_ids': ['s0i0', 's1i0'], 'sections': ['s0', 's1']},
+        // Person is a `type: "person"` node with the fields the People view
+        // needs. The fixture used to live in `people[]`; the array is gone.
+        // `detail` carries the role the People view reads.
+        {'id': 'p0', 'type': 'person', 'label': 'Test Person', 'kind': 'person',
+         'kind_confidence': 'proposed', 'detail': 'the mother',
+         'profile': 'personal', 'aliases': ['Test'], 'line': 12,
+         'claim_ids': ['s0i0', 's1i0'], 'sections': ['s0', 's1'],
+         'mentions': 2, 'first_seen': null, 'last_seen': null,
+         'source': 'doc:12', 'as_of': null},
       ],
       'budget': {'tx': []},
     }));

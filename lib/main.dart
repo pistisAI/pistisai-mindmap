@@ -532,11 +532,14 @@ class GraphData {
       nodes.where((n) => n['type'] == 'claim').length,
       schema: foundSchema,
       people: [
-        for (final raw in (j['people'] as List? ?? const []).cast<Map<String, dynamic>>())
+        // Persons are ordinary entities; the People view reads them straight
+        // off `nodes[]` (`type == "person"`) so there is no second copy of
+        // person data in the graph.
+        for (final raw in nodes.where((n) => n['type'] == 'person'))
           Person(
             raw['id'].toString(),
-            raw['name'].toString(),
-            (raw['role'] ?? '').toString(),
+            raw['label'].toString(),
+            (raw['role'] ?? raw['detail'] ?? '').toString(),
             (raw['profile'] ?? 'personal').toString(),
             [for (final a in (raw['aliases'] as List? ?? const [])) a.toString()],
             [for (final c in (raw['claim_ids'] as List? ?? const [])) c.toString()],
