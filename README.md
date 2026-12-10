@@ -150,6 +150,22 @@ one shipped with the app — and every build stamps which file it read and its h
 A record that carries its own vocabulary keeps drawing the same way through an app upgrade, which
 is what makes a map citable a year later.
 
+## Where this is going
+
+The entity model has its own plan and its own decisions: [`docs/ROADMAP-entities.md`](docs/ROADMAP-entities.md).
+What is built, not planned:
+
+| Phase | State | Shipped in |
+|---|---|---|
+| 1. Vocabulary that resolves (install default, record override, hash recorded) | built | `fafaa45` |
+| 2. Typed entities with provenance — stated by marker, proposed with evidence | built | `652e108` |
+| 3. Renderer reads kinds from the vocabulary, dashed proposals, Untyped review | built | `652e108` |
+| 4. The involvement lens — who and what is involved in a thing | built | `b58af57` |
+| 5. Hardening — schema version, `people[]` deleted, persons are entities | built | `dc92e02`, `d0d5244` |
+
+Still open as issues: screenshots generated in CI, the Windows installer, and this README's own
+honesty. Nothing in this file describes a view the app does not have.
+
 ## Honest by design
 
 - **A view, never the register.** Mindmap draws what the records say; it never becomes the
