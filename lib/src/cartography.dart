@@ -247,7 +247,11 @@ class _CartographyState extends State<Cartography> {
     if (widget.nodes.isEmpty) {
       return Center(child: Text(widget.emptyNote, style: t.text(12.5, color: t.muted)));
     }
-    return LayoutBuilder(builder: (context, c) {
+    final panel = (_selected != null && widget.inspector != null && _node(_selected) != null)
+        ? _panel(context, t)
+        : null;
+    return Row(children: [
+      Expanded(child: LayoutBuilder(builder: (context, c) {
       final size = Size(c.maxWidth, c.maxHeight);
       _size = size;
       final hovered = _hover;
@@ -344,40 +348,7 @@ class _CartographyState extends State<Cartography> {
                 () => setState(() => _tc.value = Matrix4.identity())),
           ]),
         ),
-        if (_selected != null && widget.inspector != null && _node(_selected) != null)
-          Positioned(
-            right: 12,
-            top: 12,
-            bottom: 12,
-            width: 300,
-            child: SingleChildScrollView(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: t.card,
-                  border: Border.all(color: cartoKindColor(_node(_selected)!.kind).withValues(alpha: 0.55)),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Row(children: [
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(_node(_selected)!.label,
-                          style: t.text(13, weight: FontWeight.w600, color: t.ink)),
-                    ),
-                    InkWell(
-                      onTap: () => setState(() => _selected = null),
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Icon(Icons.close, size: 13, color: t.faint),
-                      ),
-                    ),
-                  ]),
-                  widget.inspector!(_node(_selected)!),
-                ]),
-              ),
-            ),
-          )
-        else if (_node(hovered) != null)
+        if (_node(hovered) != null)
           Positioned(
             left: 18,
             bottom: 16,
@@ -393,7 +364,42 @@ class _CartographyState extends State<Cartography> {
                 style: t.text(10, color: t.faint)),
           ),
       ]);
-    });
+      })),
+      if (panel != null) ...[
+        Container(width: 1, color: t.line),
+        SizedBox(width: 300, child: panel),
+      ],
+    ]);
+  }
+
+  Widget _panel(BuildContext context, CartoTheme t) {
+    final node = _node(_selected)!;
+    return Container(
+      margin: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: t.card,
+        border: Border.all(color: cartoKindColor(node.kind).withValues(alpha: 0.55)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(node.label, style: t.text(13, weight: FontWeight.w600, color: t.ink)),
+            ),
+            InkWell(
+              onTap: () => setState(() => _selected = null),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(Icons.close, size: 13, color: t.faint),
+              ),
+            ),
+          ]),
+          widget.inspector!(node),
+        ]),
+      ),
+    );
   }
 
   Widget _zoomBtn(CartoTheme t, IconData icon, VoidCallback tap) {
