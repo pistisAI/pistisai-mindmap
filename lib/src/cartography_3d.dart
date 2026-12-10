@@ -270,6 +270,26 @@ class _CartographyState extends State<Cartography> with SingleTickerProviderStat
     if (widget.autoRotate) _spin.repeat();
   }
 
+  bool _still = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // A reader who asked their system for less motion gets a still map, and a
+    // still map is also the only one a capture can reproduce: this rotation
+    // never stops, so two screenshots of one graph were two different angles.
+    final still = Uri.base.queryParameters['still'] == '1' ||
+        MediaQuery.maybeOf(context)?.disableAnimations == true;
+    if (still == _still) return;
+    _still = still;
+    if (still) {
+      _spin.stop();
+      _spin.value = 0;
+    } else if (widget.autoRotate) {
+      _spin.repeat();
+    }
+  }
+
   @override
   void didUpdateWidget(Cartography old) {
     super.didUpdateWidget(old);

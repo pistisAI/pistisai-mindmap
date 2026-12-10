@@ -762,10 +762,19 @@ class _ShellState extends State<Shell> {
     super.initState();
     final saved = readSettings();
     if (saved['record'] is String) _recordDir = saved['record'] as String;
-    _future = GraphData.load(forceDemo: _forceDemo, record: _recordUri);
-    SourceDoc.load(demo: _demo).then((v) {
-      if (mounted) setState(() => _sources = v);
-    });
+    // The sources join the same await as the graph, so the first frame that has
+    // data also has the sources. Loading them after it made the people view
+    // re-lay itself out a moment later, which is a real flicker for a reader and
+    // made two captures of the same screen differ.
+    _future = () async {
+      final graph = await GraphData.load(forceDemo: _forceDemo, record: _recordUri);
+      try {
+        _sources = await SourceDoc.load(demo: _demo);
+      } catch (_) {
+        _sources = const {}; // a missing sources file never hides the graph
+      }
+      return graph;
+    }();
     final wantTab = tabFromQuery(GraphData.query);
     if (wantTab != null) {
       _tab = wantTab;

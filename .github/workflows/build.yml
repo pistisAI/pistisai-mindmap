@@ -44,6 +44,39 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
+  # The screenshots in docs/ are part of what the README claims. This renders
+  # them again on every push to master and fails when the tree drifted, so a
+  # changed screen cannot ship with an old picture of it. It runs here rather
+  # than on PRs because it builds the web bundle and drives Chrome: two pushes
+  # land faster than that, and a PR should not wait for it.
+  screenshots:
+    name: screenshots drift
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: No live record in the repo
+        run: bash tool/check-no-live-record.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      - name: Capture, then compare with docs/
+        run: |
+          python3 -m pip install --quiet pillow numpy websockets
+          OUT=/tmp/shots PORT=8198 bash tool/screenshots.sh --check
+      - name: Keep the fresh captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: /tmp/shots/*.png
+          if-no-files-found: warn
+
   web:
     # platforms gate the release, not every PR: six OS builds on each PR made
     # every change an hour long and a flaky Windows installer blocked merges.
