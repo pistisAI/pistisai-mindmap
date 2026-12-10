@@ -12,6 +12,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+# One run per branch: a push during a push otherwise leaves two macOS jobs
+# queued against the same runner pool, and the pool cancels one of them —
+# a red build with nothing wrong in the commit.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # The contract in AGENTS.md, as a check. Named distinctly from the platform
   # builds so a required status can point at exactly this one.
