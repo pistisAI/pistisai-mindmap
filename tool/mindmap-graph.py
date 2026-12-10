@@ -342,6 +342,27 @@ def agent_from(md_text, md_path, sections, nodes, edges):
     return rec
 
 
+def resolve_vocabulary(md_path):
+    """The type registry: env, then the record's own file, then the shipped default.
+
+    A record that carries its own vocabulary keeps drawing the same way after the app
+    changes; one that does not follows the app. The file actually read is recorded with
+    its hash, so a drawing that changed can be traced to the palette or to the data.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.environ.get("PISTISAI_MINDMAP_TYPES"),
+        os.path.join(os.path.dirname(os.path.abspath(md_path)), "types.json"),
+        os.path.join(here, "types.default.json"),
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            raw = open(path, encoding="utf-8").read()
+            return json.loads(raw), {"source": os.path.relpath(path, os.getcwd()) if path.startswith(os.getcwd()) else path,
+                                     "sha256": hashlib.sha256(raw.encode()).hexdigest()[:16]}
+    raise SystemExit("no vocabulary: types.json missing and tool/types.default.json absent")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build graph.json from the mindmap record")
     default_md, default_tx, default_out = paths()
@@ -367,6 +388,10 @@ def main(argv=None):
     tx = {}
     if tx_path and os.path.exists(tx_path):
         tx = json.load(open(tx_path, encoding="utf-8"))
+    vocabulary = None
+    if os.path.exists(args.md):
+        vocabulary, vocab_meta = resolve_vocabulary(args.md)
+        vocabulary = {**vocabulary, **vocab_meta}
     payload = {
         "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "source": os.path.basename(md_path),
@@ -381,6 +406,7 @@ def main(argv=None):
                     "sections": r["sections"], "mentions": r.get("mentions", len(r["claim_ids"])),
                     "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen")}
                    for r in people],
+        "vocabulary": vocabulary,
         "subject": subject,
         "agent": agent,
         "nodes": nodes,
