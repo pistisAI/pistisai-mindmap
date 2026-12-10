@@ -200,6 +200,7 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final file = File('${dir.path}${Platform.pathSeparator}graph.json');
     await file.writeAsString(jsonEncode({
+      'schema': 'pistisai.graph/1',
       'generated': '2026-12-08T09:00:00-05:00',
       'source_sha256': 'fixture',
       'meta': {'title': 'Split record'},
@@ -237,6 +238,7 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final file = File('${dir.path}${Platform.pathSeparator}graph.json');
     await file.writeAsString(jsonEncode({
+      'schema': 'pistisai.graph/1',
       'generated': '2026-12-09T09:00:00-05:00',
       'source_sha256': 'fixture',
       'meta': {'title': 'Split record'},

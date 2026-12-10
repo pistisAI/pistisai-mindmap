@@ -230,6 +230,25 @@ class BuilderTest(unittest.TestCase):
         self.assertIn("gadget", out.stderr)
         self.assertIn("odd2.md", out.stderr)
 
+    def test_every_build_writes_a_graph_schema(self):
+        # Phase 4 — the loader refuses a graph whose `schema` it does not know.
+        # Without this stamp a newer builder and an older app would silently disagree.
+        self.assertEqual(self.g["schema"], "pistisai.graph/1")
+
+    def test_unknown_kind_quotes_the_exact_message(self):
+        # `file:line: kind 'x' is not in the vocabulary` — the file and the
+        # line, not just the kind. A one-line fix must not become a search.
+        d = os.path.join(self.dir, "msgloc")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "loc.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("## 1. Things\n<!-- type: sprocket -->\n\n- a line\n")
+        out = subprocess.run([sys.executable, BUILDER, "--md", path],
+                             capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        # The first comment is on line 2 of the record; the kind is sprocket.
+        self.assertIn("loc.md:2: kind 'sprocket' is not in the vocabulary", out.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
