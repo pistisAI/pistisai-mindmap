@@ -94,6 +94,9 @@ jobs:
             git ls-remote --exit-code --tags origin "v$VERSION+*" >/dev/null 2>&1 && {
               echo "::error::version $VERSION is already released"; exit 1; }
             sed -i -E "s/^version: .*/version: ${VERSION}+${BUILD}/" pubspec.yaml
+            # the app reports its own version from a generated constant; a release
+            # that bumps pubspec without regenerating it ships a stale footer
+            python3 tool/sync_version.py
             git -c user.name="github-actions[bot]" \
                 -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
                 commit -am "release: ${VERSION}+${BUILD}"
