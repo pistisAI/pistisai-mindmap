@@ -289,7 +289,9 @@ void main() {
   });
 
   testWidgets('every lens that has two ways to see its data offers the switch', (tester) async {
-    final data = await GraphData.load(forceDemo: true);
+    // asset loading needs the real clock: inside testWidgets the fake one never
+    // completes the platform reply
+    final data = (await tester.runAsync(() => GraphData.load(forceDemo: true)))!;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: PeopleLens(data: data, profile: 'personal'))));
     await tester.pumpAndSettle();
     expect(find.text('Cards'), findsOneWidget);

@@ -4,7 +4,7 @@
 # Every URL carries ?demo=1, so the capture never reads a host's graph.json:
 # the images show data/graph.sample.json and data/sources.sample.json only.
 #
-#   tool/screenshots.sh            # build + capture docs/map|budget|source.png
+#   tool/screenshots.sh            # build + capture docs/*.png
 #   PORT=8125 tool/screenshots.sh
 #
 # Requires: flutter, python3, chromium (or google-chrome-stable).
@@ -38,7 +38,12 @@ shot() { # <file> <url> [height]
   echo "wrote docs/$1"
 }
 
+# the map, both ways: cards for reading a section, the graph for seeing their shape
 shot map.png "$BASE"
+shot map-graph.png "$BASE&view=graph"
+# people: cards, then the graph with one node expanded — the panel and its actions
+shot people.png "$BASE&tab=people"
+shot people-graph.png "$BASE&tab=people&view=graph&select=p0"
 shot section.png "$BASE&section=1" 560
-shot budget.png "$BASE&tab=budget"
+shot budget.png "$BASE&tab=budget" 1150
 shot source.png "$BASE&section=1&source=$SOURCE"

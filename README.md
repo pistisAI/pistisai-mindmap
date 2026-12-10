@@ -20,8 +20,14 @@ whole section.
 
 ![The map](docs/map.png)
 
+The same sections as a graph — nodes sized by how many claims they hold, joined where two
+sections cite the same document:
+
+![The map, as a graph](docs/map-graph.png)
+
 The record in these images is an invented business — a small repair workshop, its crew, its
-clients and its lease. No real person or business appears here.
+clients, its lease and sixteen months of transactions. No real person, business or account
+appears here; `tool/make_demo_tx.py` regenerates the numbers deterministically.
 
 ## Personal and work, one record
 
@@ -40,7 +46,13 @@ they appeared together, with the number of times and the claims that prove it.
   claims that name the person, never estimated.
 - **Lines between people.** One claim naming two people becomes one weighted line, and the page
   shows the shared claims when you open it. Dashed: inferred from co-occurrence. The page says so
-  in words, so nobody mistakes presence for a relationship.
+  in words, so nobody mistakes presence for a relationship. Eight people, four lines of two
+  different weights, in the demo record:
+
+  ![People as a graph](docs/people-graph.png)
+
+  Clicking a node expands it: the facts, what it is tied to, and what you can do with it —
+  *Open page*, *Copy link*. A node never navigates on a click of its own.
 - **The keeper's line.** If the record declares `<!-- agent: Zoid -->` and
   `<!-- agent keeps: 9, 10 -->`, the app marks those sections with a thin gold edge and names the
   keeper in the sidebar. No marker, no keeper: the app does not assume who is holding the record.
@@ -71,6 +83,8 @@ The full design — including what is deliberately *not* drawn — is in
 
 ## People, one page each
 
+![People as cards](docs/people.png)
+
 The People tab lists everyone the record names at the head of a line — `**Name** — role` — and
 gives each of them a page: their role as the record states it, then every claim that names them,
 grouped by section and carrying its own source line. Nothing is typed into the app: the names come
@@ -99,6 +113,10 @@ month by month, who got paid, the largest expenses, then every transaction with 
 balance. Filter by period, month or category, or search a description.
 
 ![The budget](docs/budget.png)
+
+Five hundred and twenty-one invented transactions: category bars, in/out by month, top payees,
+largest expenses, the running balance, and — at the bottom — the statements the record makes
+about money, each with the line it came from.
 
 ## Honest by design
 
