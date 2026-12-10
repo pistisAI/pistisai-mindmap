@@ -27,7 +27,7 @@ PAYEES_OUT = [
     ("Kestrel Supply", "parts order", "Parts"),
     ("Direct Parts Co", "parts order", "Parts"),
     ("Mill Street Holdings", "workshop rent", "Rent"),
-    ("Hydro Sherbrooke", "workshop power", "Utilities"),
+    ("Hydro-Mékinac", "workshop power", "Utilities"),
     ("Gaz Metro", "workshop heat", "Utilities"),
     ("Bell Canada", "shop line and internet", "Utilities"),
     ("Payroll — two technicians", "payroll", "Payroll"),
