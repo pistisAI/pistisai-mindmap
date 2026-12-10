@@ -51,11 +51,46 @@ class BuilderTest(unittest.TestCase):
             self.g = json.load(fh)
 
     def person(self, name):
-        return next(p for p in self.g["people"] if p["name"] == name)
+        # Persons are ordinary entity nodes; the second serialisation in
+        # `people[]` is gone, so `Person` reads the same fields off a node.
+        return next(p for p in self.g["nodes"]
+                    if p.get("type") == "person" and p["label"] == name)
 
     def test_builds_beside_the_record(self):
         self.assertEqual(self.g["source"], "record.md")
         self.assertTrue(os.path.exists(os.path.join(self.dir, "graph.json")))
+
+    def test_people_array_is_gone(self):
+        # Issue #3: persons are ordinary entities; the second serialisation in
+        # `people[]` must not be written any more, so two copies of person
+        # data never drift.
+        self.assertNotIn("people", self.g,
+                         "graph.json must not carry a `people[]` array")
+
+    def test_person_node_carries_aliases_first_seen_last_seen(self):
+        # The People view used to read mentions / aliases / first_seen /
+        # last_seen off the `people[]` entry; now those fields ride on the
+        # person node so one source of truth feeds both lenses.
+        # The fixture names "Nadia" once on her bullet and twice more in
+        # claims — three mentions, and two of them carry the alias "Nadia".
+        nadia = self.person("Nadia Okonkwo")
+        for field in ("aliases", "mentions", "first_seen", "last_seen",
+                      "claim_ids"):
+            self.assertIn(field, nadia, f"person node must carry `{field}`")
+        self.assertEqual(nadia["mentions"], 2,
+                         "two claims name her; the bullet does not")
+        self.assertIn("Nadia", nadia["aliases"],
+                      "the first name is an alias by single-reference rule")
+        self.assertEqual(nadia["first_seen"], "2026-11-20")
+        self.assertEqual(nadia["last_seen"], "2026-12-01")
+        # Two claims naming her by the alias must surface in the alias list
+        # and in `claim_ids` — a regression here means aliases stop tracking
+        # second mentions.
+        nadia_claims = [c for c in self.g["nodes"]
+                        if c.get("type") == "claim"
+                        and "Nadia" in (c.get("detail") or c.get("label") or "")]
+        self.assertGreaterEqual(len(nadia_claims), 2,
+                                "fixture names the alias twice across claims")
 
     def test_people_carry_a_count_and_two_dates(self):
         nadia = self.person("Nadia Okonkwo")
@@ -66,7 +101,10 @@ class BuilderTest(unittest.TestCase):
         self.assertEqual(nadia["last_seen"], "2026-12-01")
         pavel = self.person("Pavel Roy")
         self.assertEqual(pavel["mentions"], 2)
-        self.assertEqual(pavel["role"], "landlord")
+        # `role` rides on the node as `detail` (the standard label/description
+        # slot) since the standalone `role` field was removed alongside
+        # `people[]`.
+        self.assertEqual(pavel["detail"], "landlord")
 
     def test_two_names_in_one_claim_make_a_weighted_edge(self):
         pairs = [e for e in self.g["edges"] if e["type"] == "co_mentions"]
@@ -277,10 +315,8 @@ class BuilderTest(unittest.TestCase):
         self.assertEqual(len(g1["proposals"]), before - 1)
         self.assertFalse(any(p["id"] == "p9" for p in g1["proposals"]),
                          "rejected proposal must not be re-emitted")
-        self.assertFalse(any(n["id"] == "p9" for n in g1["nodes"] if n["type"] == "person"),
+        self.assertFalse(any(p["id"] == "p9" for p in g1["nodes"] if p["type"] == "person"),
                          "rejected person must not appear as a node")
-        self.assertFalse(any(p["id"] == "p9" for p in g1["people"]),
-                         "rejected person must not appear in people[]")
 
         # A second build keeps the count at before-1: the rejection is sticky.
         subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
@@ -321,7 +357,7 @@ class BuilderTest(unittest.TestCase):
                          "confirmed proposal becomes `stated`")
         self.assertFalse(any(p["id"] == "p9" for p in g["proposals"]),
                          "confirmed proposal is removed from the queue")
-        people_rec = next(p for p in g["people"] if p["id"] == "p9")
+        people_rec = next(p for p in g["nodes"] if p["id"] == "p9" and p["type"] == "person")
         self.assertEqual(people_rec["kind_confidence"], "stated")
 
     def test_a_confirmed_decision_can_change_the_kind(self):

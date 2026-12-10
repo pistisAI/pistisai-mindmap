@@ -581,15 +581,28 @@ def main(argv=None):
     for rec in people:
         # A confirmed proposal folds into the next build as `stated`: the
         # heuristic read a person, the owner accepted it, and from now on
-        # nothing about that node is open.
+        # nothing about that node is open. Persons are ordinary entities with
+        # `type: "person"`; every field the People page used to read off
+        # `people[]` rides on the node so there is one source of truth.
         decision = confirmed_ids.get(rec["id"])
         confidence = "stated" if decision else "proposed"
         kind = decision["kind"] if decision and decision.get("kind") else "person"
-        nodes.append({"id": rec["id"], "type": "person", "label": rec["name"],
-                      "kind": kind, "kind_confidence": confidence,
-                      "detail": rec["role"], "source": f"{os.path.basename(md_path)}:{rec['line']}",
-                      "as_of": None, "profile": rec["profile"],
-                      "aliases": rec["aliases"]})
+        nodes.append({
+            "id": rec["id"], "type": "person", "label": rec["name"],
+            "kind": kind, "kind_confidence": confidence,
+            # `detail` doubles as `role`: the People view reads role off the
+            # node, and `detail` is the standard label/description slot.
+            "detail": rec["role"],
+            "source": f"{os.path.basename(md_path)}:{rec['line']}",
+            "as_of": None, "profile": rec["profile"],
+            "aliases": rec["aliases"],
+            "line": rec["line"],
+            "claim_ids": rec["claim_ids"],
+            "sections": rec["sections"],
+            "mentions": rec.get("mentions", len(rec["claim_ids"])),
+            "first_seen": rec.get("first_seen"),
+            "last_seen": rec.get("last_seen"),
+        })
     tx = {}
     if tx_path and os.path.exists(tx_path):
         tx = json.load(open(tx_path, encoding="utf-8"))
@@ -603,13 +616,6 @@ def main(argv=None):
                       "profile": s.get("profile", "personal"),
                       "lens": s.get("lens", "map"),
                       "sources": s.get("sources", [])} for s in sections],
-        "people": [{"id": r["id"], "name": r["name"], "aliases": r["aliases"], "role": r["role"],
-                    "kind": (confirmed_ids.get(r["id"], {}).get("kind") or "person"),
-                    "kind_confidence": "stated" if r["id"] in confirmed_ids else "proposed",
-                    "profile": r["profile"], "line": r["line"], "claim_ids": r["claim_ids"],
-                    "sections": r["sections"], "mentions": r.get("mentions", len(r["claim_ids"])),
-                    "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen")}
-                   for r in people],
         "vocabulary": vocabulary,
         "subject": subject,
         "agent": agent,
