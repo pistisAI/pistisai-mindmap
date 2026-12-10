@@ -234,23 +234,30 @@ def people_from(sections, nodes, edges):
     for rec in order:
         names = sorted({rec["name"], *rec["aliases"]}, key=len, reverse=True)
         pat = re.compile(r"(?<![\w-])(" + "|".join(re.escape(n) for n in names) + r")(?![\w-])", re.I)
+        owned, mentioned = [], []
         for nid, node in by_id.items():
             if node["type"] != "claim":
                 continue
-            # the bullet that introduces a person is not a mention of them
+            # the bullet that introduces a person is what their page is made of
             if (node.get("source") or "").endswith(f":{rec['line']}"):
+                owned.append(nid)
                 continue
             if pat.search(node.get("detail") or node["label"]):
-                rec["claim_ids"].append(nid)
+                mentioned.append(nid)
                 edges.append({"from": nid, "type": "mentions", "to": rec["id"],
                               "source": node["source"], "confidence": "inferred"})
+        # A person's page holds the claims ABOUT them. Being named inside somebody
+        # else's claim is a mention, not their content: a line saying "cash from
+        # helping JS" belongs to the owner's money, never to JS's page.
+        rec["claim_ids"] = owned
+        rec["mention_ids"] = mentioned
         for nid in rec["claim_ids"]:
             sec_id = by_id[nid]["id"].split("i")[0]
             if sec_id not in rec["sections"]:
                 rec["sections"].append(sec_id)
         # a count and two dates, the way an entity carries mention_count and first/last seen
-        rec["mentions"] = len(rec["claim_ids"])
-        stamps = sorted(by_id[nid].get("as_of") for nid in rec["claim_ids"] if by_id[nid].get("as_of"))
+        rec["mentions"] = len(mentioned)
+        stamps = sorted(by_id[nid].get("as_of") for nid in mentioned if by_id[nid].get("as_of"))
         rec["first_seen"] = stamps[0] if stamps else None
         rec["last_seen"] = stamps[-1] if stamps else None
 
@@ -258,7 +265,7 @@ def people_from(sections, nodes, edges):
     # and the claim ids are the "why", so the line can be checked instead of trusted.
     pair_claims = {}
     for rec in order:
-        for nid in rec["claim_ids"]:
+        for nid in rec["claim_ids"] + rec.get("mention_ids", []):
             pair_claims.setdefault(nid, []).append(rec["id"])
     pairs = {}
     for nid, ids in pair_claims.items():
