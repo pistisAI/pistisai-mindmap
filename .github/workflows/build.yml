@@ -13,6 +13,30 @@ on:
   workflow_dispatch:
 
 jobs:
+  # The contract in AGENTS.md, as a check. Named distinctly from the platform
+  # builds so a required status can point at exactly this one.
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: No live record in the repo
+        run: bash tool/check-no-live-record.sh
+      - name: build_info.dart matches pubspec.yaml
+        run: python3 tool/sync_version.py --check
+      - name: Builder contract
+        run: python3 tool/test_builder.py
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
   web:
     runs-on: ubuntu-latest
     steps:
