@@ -1,29 +1,41 @@
-// The probe that lived here printed positions while the drawing was being tuned. Its
-// invariants now live in `test/cartography_test.dart`, asserted rather than printed:
-// determinism, a spread that fills the canvas, and joined nodes sitting nearer than
-// unjoined ones. This file was a scratch harness, not a guard, and is kept as a note
-// so nothing is silently dropped.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pistisai_mindmap/src/cartography.dart';
 
 void main() {
-  test('the demo people graph: names spread, the joined pair closest', () {
-    const nodes = [
+  test('probe: geometry of the demo graphs', () {
+    const people = [
       CartoNode(id: 'p0', label: 'Dana', weight: 2),
       CartoNode(id: 'p1', label: 'Marc', weight: 0),
       CartoNode(id: 'p2', label: 'Priya', weight: 1),
       CartoNode(id: 'p3', label: 'Yves', weight: 2),
     ];
-    const edges = [CartoEdge('p0', 'p3', weight: 1)];
-    final p = layoutCartography(nodes, edges);
+    const peopleEdges = [CartoEdge('p0', 'p3', weight: 1)];
+    final sections = [
+      for (var i = 0; i < 11; i++) CartoNode(id: 's$i', label: 'S$i', weight: (i % 5).toDouble()),
+    ];
+    const sectionEdges = [CartoEdge('s1', 's5', weight: 1)];
 
-    final xs = p.values.map((e) => e.dx).toList()..sort();
-    final ys = p.values.map((e) => e.dy).toList()..sort();
-    expect(xs.last - xs.first, greaterThan(0.30), reason: 'the drawing fills the canvas');
-    expect(ys.last - ys.first, greaterThan(0.25));
-
-    final joined = (p['p0']! - p['p3']!).distance;
-    final apart = (p['p1']! - p['p2']!).distance;
-    expect(joined, lessThan(apart));
+    for (final (name, nds, eds) in [
+      ('people', people, peopleEdges),
+      ('sections', sections, sectionEdges),
+    ]) {
+      final p = layoutCartography(nds, eds);
+      double minPair = 1, maxPair = 0;
+      final pts = p.values.toList();
+      for (var i = 0; i < pts.length; i++) {
+        for (var j = i + 1; j < pts.length; j++) {
+          final d = (pts[i] - pts[j]).distance;
+          if (d < minPair) minPair = d;
+          if (d > maxPair) maxPair = d;
+        }
+      }
+      final xs = pts.map((e) => e.dx).toList()..sort();
+      final ys = pts.map((e) => e.dy).toList()..sort();
+      // ignore: avoid_print
+      print('$name: n=${pts.length} minPair=${minPair.toStringAsFixed(3)} '
+          'maxPair=${maxPair.toStringAsFixed(3)} '
+          'spanX=${(xs.last - xs.first).toStringAsFixed(3)} '
+          'spanY=${(ys.last - ys.first).toStringAsFixed(3)}');
+    }
   });
 }

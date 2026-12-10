@@ -1117,6 +1117,7 @@ class _PeopleGraph extends StatelessWidget {
                 label: p.name,
                 sub: p.role.isEmpty ? '${p.mentions}× named' : p.shortRole,
                 weight: p.mentions.toDouble(),
+                kind: 'person',
               ),
           ],
           edges: [
@@ -1127,6 +1128,34 @@ class _PeopleGraph extends StatelessWidget {
           theme: cartoTheme,
           onOpen: onOpen,
           caption: '',
+          legend: const [('person', 'person')],
+          initialSelected: GraphData.query['select'],
+          inspector: (node) {
+            final p = people.firstWhere((x) => x.id == node.id, orElse: () => people.first);
+            final lines = [
+              for (final l in links)
+                if (l.other(p.id) != null) l
+            ]..sort((a, b) => b.weight.compareTo(a.weight));
+            return _NodeInspector(
+              rows: [
+                ('named', '${p.mentions} ${p.mentions == 1 ? 'time' : 'times'}'),
+                ('last mentioned', p.lastSeen ?? 'no dated mention'),
+                if (p.aliases.isNotEmpty) ('also', p.aliases.join(' · ')),
+              ],
+              note: p.shortRole,
+              relations: [
+                for (final l in lines)
+                  (
+                    people.firstWhere((x) => x.id == l.other(p.id), orElse: () => p).name,
+                    '${l.weight} ${l.weight == 1 ? 'shared claim' : 'shared claims'}'
+                  ),
+              ],
+              actions: [
+                ('Open page', () => onOpen(p.id)),
+                ('Copy link', () => _copy('?tab=people&person=${p.id}')),
+              ],
+            );
+          },
           emptyNote: 'Nothing matches that filter',
         ),
       ),
@@ -1202,10 +1231,109 @@ class _MapGraph extends StatelessWidget {
           theme: cartoTheme,
           onOpen: (id) => onOpen(int.parse(id)),
           caption: '',
+          legend: const [('section', 'section')],
+          initialSelected: GraphData.query['select'],
+          inspector: (node) {
+            final i = int.parse(node.id);
+            final sec = data.sections[i];
+            final kept = data.agent != null && data.agent!.keepsSection(sec.n);
+            return _NodeInspector(
+              rows: [
+                ('section', '§${sec.n} · ${sec.lens}'),
+                ('claims', '${sec.claims.length}'),
+                ('documents', '${sec.sources.length} cited'),
+                if (kept) ('kept by', data.agent!.name),
+              ],
+              note: '',
+              relations: [
+                for (final src in sec.sources) (src['label'] ?? 'source', 'cited'),
+              ],
+              actions: [
+                ('Open section', () => onOpen(i)),
+                ('Copy link', () => _copy('?section=${sec.n}')),
+              ],
+            );
+          },
           emptyNote: 'Nothing in this profile yet',
         ),
       ),
     ]);
+  }
+}
+
+void _copy(String text) {
+  Clipboard.setData(ClipboardData(text: text));
+}
+
+/// What a clicked node expands into: the facts the record holds about it, the things it
+/// is tied to, and the few actions that make sense on it.
+class _NodeInspector extends StatelessWidget {
+  final List<(String, String)> rows;
+  final String note;
+  final List<(String, String)> relations;
+  final List<(String, VoidCallback)> actions;
+  const _NodeInspector({
+    required this.rows,
+    required this.relations,
+    required this.actions,
+    this.note = '',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (note.isNotEmpty) ...[
+          Text(note, style: ts(11.5, color: T.muted, height: 1.4)),
+          const SizedBox(height: 10),
+        ],
+        for (final (k, v) in rows)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(children: [
+              SizedBox(width: 92, child: Text(k, style: ts(10, color: T.faint))),
+              Expanded(child: Text(v, style: ts(11.5, color: T.body))),
+            ]),
+          ),
+        if (relations.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text('TIED TO', style: ts(9.5, weight: 600, color: T.faint, track: 0.8)),
+          const SizedBox(height: 5),
+          for (final (label, how) in relations)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: Row(children: [
+                Container(width: 3, height: 3, color: T.gold),
+                const SizedBox(width: 7),
+                Expanded(
+                    child: Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: ts(11.5, color: T.body))),
+                Text(how, style: ts(9.5, color: T.faint)),
+              ]),
+            ),
+        ],
+        const SizedBox(height: 12),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final (label, tap) in actions)
+            InkWell(
+              onTap: tap,
+              borderRadius: BorderRadius.circular(4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: T.gold.withValues(alpha: 0.14),
+                  border: Border.all(color: T.gold.withValues(alpha: 0.55)),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(label, style: ts(10.5, weight: 600, color: T.gold)),
+              ),
+            ),
+        ]),
+      ]),
+    );
   }
 }
 

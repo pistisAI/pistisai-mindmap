@@ -8,7 +8,15 @@ class CartoNode {
   final String label;
   final String sub;
   final double weight;
-  const CartoNode({required this.id, required this.label, this.sub = '', this.weight = 0});
+  /// `person`, `section` or `agent` — the drawing colours by kind, never by guesswork.
+  final String kind;
+  const CartoNode({
+    required this.id,
+    required this.label,
+    this.sub = '',
+    this.weight = 0,
+    this.kind = 'section',
+  });
 }
 
 /// A line between two nodes, weighted by how many times the record put them together.
@@ -18,6 +26,14 @@ class CartoEdge {
   final double weight;
   const CartoEdge(this.a, this.b, {this.weight = 1});
 }
+
+/// The colour of a kind of node. People, sections and the keeper are drawn differently
+/// because they are different things, and the legend uses this same function.
+Color cartoKindColor(String kind) => switch (kind) {
+      'person' => const Color(0xFFE8C36A),
+      'agent' => const Color(0xFF4FD1C5),
+      _ => const Color(0xFF7FB0F0),
+    };
 
 /// Colours and type, handed in so this file stays free of the app's globals.
 class CartoTheme {
@@ -44,58 +60,83 @@ class CartoTheme {
 Map<String, Offset> layoutCartography(
   List<CartoNode> nodes,
   List<CartoEdge> edges, {
-  int relax = 26,
+  int iterations = 420,
 }) {
   if (nodes.isEmpty) return {};
   final n = nodes.length;
-
-  // A ring first: it always fills the frame and never piles nodes on the walls. Then a
-  // short relaxation pulls joined nodes toward each other, so the shape shows the
-  // relations instead of only the list.
-  final byWeight = [...nodes]..sort((a, b) => b.weight.compareTo(a.weight));
-  final pos = <String, Offset>{};
   if (n == 1) return {nodes.first.id: const Offset(0.5, 0.5)};
+
+  // Fruchterman–Reingold with gravity, in a unit square: repulsion between every pair,
+  // attraction along every line, a weak pull to the middle so a node with no lines stays
+  // on the map instead of drifting to a wall, and cooling that ends the layout.
+  final pos = <String, Offset>{};
   for (var i = 0; i < n; i++) {
     final a = 2 * math.pi * i / n - math.pi / 2;
-    final r = n <= 8 ? 0.30 : 0.34;
-    pos[byWeight[i].id] = Offset(0.5 + r * math.cos(a), 0.5 + r * math.sin(a) * (n <= 8 ? 0.8 : 1));
+    pos[nodes[i].id] = Offset(0.5 + 0.32 * math.cos(a), 0.5 + 0.32 * math.sin(a));
   }
+  final ids = [for (final nd in nodes) nd.id];
+  final k = math.sqrt(1.0 / n);
+  const centre = Offset(0.5, 0.5);
+  var temp = 0.11;
 
-  final degree = <String, int>{for (final nd in nodes) nd.id: 0};
-  for (final e in edges) {
-    if (pos.containsKey(e.a) && pos.containsKey(e.b)) {
-      degree[e.a] = (degree[e.a] ?? 0) + 1;
-      degree[e.b] = (degree[e.b] ?? 0) + 1;
-    }
-  }
+  for (var it = 0; it < iterations; it++) {
+    final disp = <String, Offset>{for (final id in ids) id: Offset.zero};
 
-  for (var it = 0; it < relax; it++) {
-    final next = Map<String, Offset>.from(pos);
-    for (final e in edges) {
-      if (!pos.containsKey(e.a) || !pos.containsKey(e.b)) continue;
-      final a = pos[e.a]!, b = pos[e.b]!;
-      final mid = Offset((a.dx + b.dx) / 2, (a.dy + b.dy) / 2);
-      // joined nodes drift toward their shared middle; the pull is capped so a node
-      // with many lines cannot be yanked out of the ring
-      final pull = 0.05 + 0.02 * math.min(e.weight, 4);
-      next[e.a] = Offset.lerp(a, mid, pull)!;
-      next[e.b] = Offset.lerp(b, mid, pull)!;
-    }
-    // the most-connected node settles toward the centre, which reads as the hub
-    for (final nd in byWeight) {
-      if ((degree[nd.id] ?? 0) > 0 && (degree[nd.id] ?? 0) >= 2) {
-        next[nd.id] = Offset.lerp(next[nd.id]!, const Offset(0.5, 0.5), 0.04)!;
+    for (var i = 0; i < n; i++) {
+      for (var j = i + 1; j < n; j++) {
+        final a = ids[i], b = ids[j];
+        var d = pos[a]! - pos[b]!;
+        var dist = d.distance;
+        if (dist < 1e-4) {
+          d = const Offset(1e-3, 1e-3) * (i.isEven ? 1 : -1);
+          dist = d.distance;
+        }
+        final f = 0.9 * k * k / dist;
+        final u = d / dist;
+        disp[a] = disp[a]! + u * f;
+        disp[b] = disp[b]! - u * f;
       }
     }
-    for (final id in next.keys) {
-      final v = next[id]!;
-      next[id] = Offset(v.dx.clamp(0.10, 0.90), v.dy.clamp(0.10, 0.90));
+
+    for (final e in edges) {
+      if (!pos.containsKey(e.a) || !pos.containsKey(e.b)) continue;
+      final d = pos[e.a]! - pos[e.b]!;
+      final dist = d.distance.clamp(1e-3, 4.0);
+      final f = 0.35 * dist * dist / k * (0.8 + 0.12 * math.min(e.weight, 4));
+      final u = d / dist;
+      disp[e.a] = disp[e.a]! - u * f;
+      disp[e.b] = disp[e.b]! + u * f;
     }
-    pos
-      ..clear()
-      ..addAll(next);
+
+    for (final id in ids) {
+      disp[id] = disp[id]! + (centre - pos[id]!) * 0.10;
+    }
+
+    for (final id in ids) {
+      final d = disp[id]!;
+      final len = d.distance;
+      if (len < 1e-6) continue;
+      final p = pos[id]! + (d / len) * math.min(len, temp);
+      pos[id] = Offset(p.dx.clamp(0.06, 0.94), p.dy.clamp(0.06, 0.94));
+    }
+    temp = math.max(temp * 0.982, 0.0015);
   }
-  return pos;
+
+  // settle the drawing in the middle of the frame, whatever the forces produced
+  var minX = 1.0, maxX = 0.0, minY = 1.0, maxY = 0.0;
+  for (final pnt in pos.values) {
+    minX = math.min(minX, pnt.dx); maxX = math.max(maxX, pnt.dx);
+    minY = math.min(minY, pnt.dy); maxY = math.max(maxY, pnt.dy);
+  }
+  final cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  final out = <String, Offset>{};
+  for (final entry in pos.entries) {
+    out[entry.key] = Offset(
+      (0.5 + (entry.value.dx - cx)).clamp(0.10, 0.90),
+      (0.5 + (entry.value.dy - cy)).clamp(0.10, 0.90),
+    );
+  }
+  return out;
 }
 
 /// The people (or sections) drawn as a map: pan, zoom, drag a node, hover to isolate
@@ -107,6 +148,15 @@ class Cartography extends StatefulWidget {
   final CartoTheme theme;
   final String caption;
   final String emptyNote;
+  /// Rows of "label · kind" for the corner legend; omitted when empty.
+  final List<(String, String)> legend;
+
+  /// Built for the selected node: the details and the things you can do with it.
+  /// Clicking a node selects it; this panel is what "expanding a node" means here.
+  final Widget Function(CartoNode node)? inspector;
+
+  /// A node to open with, so a link can point at one thing (`?select=p2`).
+  final String? initialSelected;
   final void Function(String id) onOpen;
   final String Function(double weight)? weightWord;
 
@@ -118,6 +168,9 @@ class Cartography extends StatefulWidget {
     required this.onOpen,
     this.caption = '',
     this.emptyNote = '',
+    this.legend = const [],
+    this.inspector,
+    this.initialSelected,
     this.weightWord,
   });
 
@@ -129,13 +182,16 @@ class _CartographyState extends State<Cartography> {
   late Map<String, Offset> _pos;
   final _tc = TransformationController();
   String? _hover;
+  String? _selected;
   String? _drag;
   Offset? _dragOffset;
+  Size _size = Size.zero;
 
   @override
   void initState() {
     super.initState();
     _pos = layoutCartography(widget.nodes, widget.edges);
+    _selected = widget.initialSelected;
   }
 
   @override
@@ -153,7 +209,7 @@ class _CartographyState extends State<Cartography> {
     super.dispose();
   }
 
-  double _radius(double weight) => 6.0 + 3.2 * math.sqrt(weight);
+  double _radius(double weight) => 9.0 + 4.0 * math.sqrt(weight);
 
   /// Screen point (inside the InteractiveViewer child) for a unit position.
   Offset _at(String id, Size size) =>
@@ -176,11 +232,12 @@ class _CartographyState extends State<Cartography> {
       id == null ? null : widget.nodes.where((n) => n.id == id).firstOrNull;
 
   void _zoom(double factor) {
-    final m = _tc.value.clone();
-    final next = m.clone()..scaleByDouble(factor, factor, 1, 1);
-    // keep the view centred rather than drifting to the corner
-    final c = _tc.value.getTranslation();
-    next.setTranslationRaw(c.x * factor, c.y * factor, 0);
+    final focal = Offset(_size.width / 2, _size.height / 2);
+    final scenePoint = _tc.toScene(focal);
+    final next = _tc.value.clone()..scaleByDouble(factor, factor, 1, 1);
+    final after = MatrixUtils.transformPoint(next, scenePoint);
+    final t = next.getTranslation();
+    next.setTranslationRaw(t.x + (focal.dx - after.dx), t.y + (focal.dy - after.dy), 0);
     _tc.value = next;
   }
 
@@ -192,10 +249,12 @@ class _CartographyState extends State<Cartography> {
     }
     return LayoutBuilder(builder: (context, c) {
       final size = Size(c.maxWidth, c.maxHeight);
+      _size = size;
       final hovered = _hover;
       return Stack(children: [
         Positioned.fill(
           child: MouseRegion(
+            cursor: _hover == null ? SystemMouseCursors.grab : SystemMouseCursors.click,
             onHover: (e) {
               final id = _hit(_tc.toScene(e.localPosition), size);
               if (id != _hover) setState(() => _hover = id);
@@ -211,7 +270,7 @@ class _CartographyState extends State<Cartography> {
                 behavior: HitTestBehavior.opaque,
                 onTapUp: (d) {
                   final id = _hit(_tc.toScene(d.localPosition), size);
-                  if (id != null) widget.onOpen(id);
+                  setState(() => _selected = id);
                 },
                 onPanStart: (d) {
                   final scene = _tc.toScene(d.localPosition);
@@ -239,6 +298,7 @@ class _CartographyState extends State<Cartography> {
                     edges: widget.edges,
                     pos: _pos,
                     hovered: hovered,
+                    selected: _selected,
                     theme: t,
                     radiusOf: _radius,
                   ),
@@ -251,7 +311,26 @@ class _CartographyState extends State<Cartography> {
         Positioned(
           left: 18,
           top: 14,
-          child: Text(widget.caption, style: t.text(11, color: t.faint)),
+          child: Row(children: [
+            Text(widget.caption, style: t.text(11, color: t.faint)),
+            if (widget.legend.isNotEmpty) ...[
+              const SizedBox(width: 14),
+              for (final (label, kind) in widget.legend) ...[
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: cartoKindColor(kind).withValues(alpha: 0.25),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: cartoKindColor(kind), width: 1.2),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(label, style: t.text(10, color: t.faint)),
+                const SizedBox(width: 12),
+              ],
+            ],
+          ]),
         ),
         Positioned(
           right: 12,
@@ -265,7 +344,40 @@ class _CartographyState extends State<Cartography> {
                 () => setState(() => _tc.value = Matrix4.identity())),
           ]),
         ),
-        if (_node(hovered) != null)
+        if (_selected != null && widget.inspector != null && _node(_selected) != null)
+          Positioned(
+            right: 12,
+            top: 12,
+            bottom: 12,
+            width: 300,
+            child: SingleChildScrollView(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: t.card,
+                  border: Border.all(color: cartoKindColor(_node(_selected)!.kind).withValues(alpha: 0.55)),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Row(children: [
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(_node(_selected)!.label,
+                          style: t.text(13, weight: FontWeight.w600, color: t.ink)),
+                    ),
+                    InkWell(
+                      onTap: () => setState(() => _selected = null),
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Icon(Icons.close, size: 13, color: t.faint),
+                      ),
+                    ),
+                  ]),
+                  widget.inspector!(_node(_selected)!),
+                ]),
+              ),
+            ),
+          )
+        else if (_node(hovered) != null)
           Positioned(
             left: 18,
             bottom: 16,
@@ -332,6 +444,7 @@ class _CartoPainter extends CustomPainter {
   final List<CartoEdge> edges;
   final Map<String, Offset> pos;
   final String? hovered;
+  final String? selected;
   final CartoTheme theme;
   final double Function(double) radiusOf;
 
@@ -340,26 +453,38 @@ class _CartoPainter extends CustomPainter {
     required this.edges,
     required this.pos,
     required this.hovered,
+    required this.selected,
     required this.theme,
     required this.radiusOf,
   });
 
   Offset _at(String id, Size size) => Offset(pos[id]!.dx * size.width, pos[id]!.dy * size.height);
 
+  Color _kind(String kind) => cartoKindColor(kind);
+
   @override
   void paint(Canvas canvas, Size size) {
     final t = theme;
-    final involved = hovered == null
+
+    // a dot grid: dead space reads as canvas rather than as emptiness
+    final grid = Paint()..color = t.line.withValues(alpha: 0.35);
+    for (var x = 0.0; x < size.width; x += 34) {
+      for (var y = 0.0; y < size.height; y += 34) {
+        canvas.drawCircle(Offset(x, y), 0.7, grid);
+      }
+    }
+    final focus = selected ?? hovered;
+    final involved = focus == null
         ? null
         : {
             for (final e in edges)
-              if (e.a == hovered || e.b == hovered) ...[e.a, e.b]
+              if (e.a == focus || e.b == focus) ...[e.a, e.b]
           };
 
     for (final e in edges) {
       if (!pos.containsKey(e.a) || !pos.containsKey(e.b)) continue;
       final a = _at(e.a, size), b = _at(e.b, size);
-      final dim = involved != null && !(e.a == hovered || e.b == hovered);
+      final dim = involved != null && !(e.a == focus || e.b == focus);
       final w = (0.8 + e.weight * 0.9).clamp(0.8, 4.5).toDouble();
       final paint = Paint()
         ..color = t.gold.withValues(alpha: dim ? 0.10 : (0.26 + e.weight * 0.1).clamp(0.26, 0.75))
@@ -382,28 +507,30 @@ class _CartoPainter extends CustomPainter {
       if (!pos.containsKey(nd.id)) continue;
       final at = _at(nd.id, size);
       final r = radiusOf(nd.weight);
-      final isHover = nd.id == hovered;
+      final isHover = nd.id == focus;
       final dim = involved != null && !involved.contains(nd.id);
 
+      final colour = _kind(nd.kind);
+      final r2 = r + (isHover ? 3 : 0);
+      // a soft halo, then the disc, then the ring: the node reads at a glance
+      canvas.drawCircle(at, r2 + 6,
+          Paint()..color = colour.withValues(alpha: dim ? 0.04 : (isHover ? 0.16 : 0.08)));
+      canvas.drawCircle(at, r2,
+          Paint()..color = Color.alphaBlend(colour.withValues(alpha: dim ? 0.10 : 0.18), t.card));
       canvas.drawCircle(
         at,
-        r + (isHover ? 3 : 0),
-        Paint()..color = t.card.withValues(alpha: dim ? 0.5 : 1),
-      );
-      canvas.drawCircle(
-        at,
-        r + (isHover ? 3 : 0),
+        r2,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = isHover ? 2.2 : 1.3
-          ..color = t.gold.withValues(alpha: dim ? 0.3 : (isHover ? 1 : 0.8)),
+          ..strokeWidth = isHover ? 2.2 : 1.4
+          ..color = colour.withValues(alpha: dim ? 0.35 : (isHover ? 1 : 0.9)),
       );
 
       final label = TextPainter(
         text: TextSpan(
           text: nd.label,
-          style: theme.text(11, weight: FontWeight.w500,
-              color: dim ? t.faint : t.body),
+          style: theme.text(12, weight: FontWeight.w500,
+              color: dim ? t.faint : t.ink),
         ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
@@ -422,5 +549,9 @@ class _CartoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CartoPainter old) =>
-      old.pos != pos || old.hovered != hovered || old.nodes != nodes || old.edges != edges;
+      old.pos != pos ||
+      old.hovered != hovered ||
+      old.selected != selected ||
+      old.nodes != nodes ||
+      old.edges != edges;
 }
