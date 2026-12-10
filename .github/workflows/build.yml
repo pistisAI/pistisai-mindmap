@@ -123,6 +123,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # Windows runners no longer carry unzip, and subosito/flutter-action shells
+      # out to it to unpack the SDK: the job died with
+      # "setup.sh: line 54: unzip: command not found" and exit 127, after a 1.8 GB
+      # download. Installing it is the whole fix; the action is fine.
+      - name: Make unzip available
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.47.9
