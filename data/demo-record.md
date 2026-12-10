@@ -16,6 +16,7 @@
 - Simone Bérubé and Marc Ouellet agreed the Ashgrove call-out takes two days, not one.
 
 ## 1. The business
+<!-- type: organisation -->
 
 **Sources:** [Operations notes — sample](https://example.com/demo/operations-notes) · [Supplier list — sample](https://example.com/demo/supplier-list)
 
@@ -42,7 +43,9 @@
 
 **Sources:** [Lease summary — sample](https://example.com/demo/lease-summary)
 
-- Lease runs to 2027-03-31, 60 days notice, no early-exit penalty.
+<!-- entity: lease-agreement kind=asset role=evidence -->
+
+- Lease runs to 2027-03-31, 60 days notice, no early-exit penalty. <!-- entity: lease-mill-street kind=obligation -->
 - Ashgrove's retainer renews yearly in September; Simone Bérubé signs it.
 - Mill Street Property's retainer is month-to-month with 30 days notice.
 - The van lease ends 2027-06-30; the buy-out is in the contract.
@@ -91,7 +94,7 @@
 <!-- as-of: 2026-11-30 -->
 
 - Workshop on Mill Street: one bay, one bench, a parts cage, and a compressor that is on its last season.
-- Van is used for pickups and on-site work; fuel runs about $180 a month.
+- Van is used for pickups and on-site work; fuel runs about $180 a month. <!-- entity: workshop-van kind=asset role=durable -->
 - The parts cage is the only thing Yves Bergeron has asked to inspect.
 
 ## 9. Open doors
