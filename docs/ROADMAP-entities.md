@@ -149,6 +149,21 @@ statements as one thing); until then the role filter does the job in one line.
 `co_mentions` that claims nothing. `paid_by`, `located_at`, `signed_by` are added when a record
 asks for them, through the same registry — not guessed in advance.
 
+**4. The vocabulary resolves install-default, then per-record override (decision 3).**
+`types.json` ships with the install (`~/.config/pistisai-mindmap/types.json`, or the seed bundled
+with the app). A record directory may carry its own `types.json`, and when it does, it wins for
+that record only. The builder records `vocabulary: {source, sha256}` in `graph.json`, so a
+mismatch between two drawings of the same record is traceable to the file that was read.
+
+Rules that make the precedence real rather than documented:
+- A marker whose kind is not in the resolved vocabulary is a **build error**, never a silent
+  grey fallback.
+- A record with an override keeps working after a core upgrade, even if core renames or drops a
+  kind — that is why the override exists.
+- A record without an override follows core, so a new default arrival is not a per-record chore.
+- The hash is what makes "the map changed" answerable: data unchanged + hash changed = the
+  palette moved, not the record.
+
 **Phase-list deltas:** phase 1 gains entity markers (`entity:`, `type:` on a heading) and the
 `role` field on assets; phase 2's six-type legend keeps `asset` as one entry whether the node is
 a van or a lease, with the role shown in the inspector rather than by a seventh colour;
