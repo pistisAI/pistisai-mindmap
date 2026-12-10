@@ -164,6 +164,15 @@ Rules that make the precedence real rather than documented:
 - The hash is what makes "the map changed" answerable: data unchanged + hash changed = the
   palette moved, not the record.
 
+**5. Proposals run every build and on request (decision 4).**
+Every build computes proposals — an entity without a declared kind, with its line as evidence —
+and writes them into `graph.json` as `kind_confidence: "proposed"`. Nothing is auto-accepted. An
+explicit run (`mindmap-graph.py --propose`) produces the same list on demand, so a person can ask
+"what does this record leave untyped" without rebuilding. Only an accepted proposal becomes
+`confirmed`; a rejected one is remembered and never re-proposed, matching the human-rejection
+rule used for memory. Views ignore proposals except one: an **Untyped** review that lists them.
+Bounded by design: the map stays honest, and the queue never becomes a second inbox.
+
 **Phase-list deltas:** phase 1 gains entity markers (`entity:`, `type:` on a heading) and the
 `role` field on assets; phase 2's six-type legend keeps `asset` as one entry whether the node is
 a van or a lease, with the role shown in the inspector rather than by a seventh colour;
