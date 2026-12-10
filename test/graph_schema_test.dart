@@ -19,7 +19,7 @@ void main() {
   tearDown(() => tmp.deleteSync(recursive: true));
 
   /// Build a minimal valid `graph.json` body, then optionally rewrite its
-  /// schema. Sections and people are bare-minimum so jsonDecode succeeds and
+  /// schema. Sections and nodes are bare-minimum so jsonDecode succeeds and
   /// load() reaches the schema check before anything else fails. The body is
   /// padded so it crosses the loader's 200-char sanity threshold (which
   /// catches half-fetched live records) without adding fields load() reads.
@@ -27,7 +27,7 @@ void main() {
     final filler = '"_pad":"${'x' * 240}"';
     return '{"schema":"$schema","generated":"2026-12-10T00:00:00-05:00",'
         '"source":"rec.md","source_sha256":"deadbeef",'
-        '"meta":{},$filler,"sections":[],"people":[],"nodes":[],"edges":[]}';
+        '"meta":{},$filler,"sections":[],"nodes":[],"edges":[]}';
   }
 
   test('a graph whose schema the loader knows loads and reports it', () async {
@@ -61,7 +61,7 @@ void main() {
       '{"generated":"2026-12-10T00:00:00-05:00",'
       '"source":"rec.md","source_sha256":"deadbeef",'
       '"meta":{},"_pad":"${'x' * 240}",'
-      '"sections":[],"people":[],"nodes":[],"edges":[]}',
+      '"sections":[],"nodes":[],"edges":[]}',
     );
     Object? thrown;
     try {
