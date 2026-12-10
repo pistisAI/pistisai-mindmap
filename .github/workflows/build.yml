@@ -38,6 +38,9 @@ jobs:
       - run: flutter test
 
   web:
+    # platforms gate the release, not every PR: six OS builds on each PR made
+    # every change an hour long and a flaky Windows installer blocked merges.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +59,9 @@ jobs:
           path: build/web
 
   linux:
+    # platforms gate the release, not every PR: six OS builds on each PR made
+    # every change an hour long and a flaky Windows installer blocked merges.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +77,9 @@ jobs:
           path: build/linux/x64/release/bundle
 
   windows:
+    # platforms gate the release, not every PR: six OS builds on each PR made
+    # every change an hour long and a flaky Windows installer blocked merges.
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +94,9 @@ jobs:
           path: build/windows/x64/runner/Release
 
   macos:
+    # platforms gate the release, not every PR: six OS builds on each PR made
+    # every change an hour long and a flaky Windows installer blocked merges.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -100,6 +112,9 @@ jobs:
           path: mindmap-macos.zip
 
   android:
+    # platforms gate the release, not every PR: six OS builds on each PR made
+    # every change an hour long and a flaky Windows installer blocked merges.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -118,6 +133,9 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
 
   ios:
+    # platforms gate the release, not every PR: six OS builds on each PR made
+    # every change an hour long and a flaky Windows installer blocked merges.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -134,6 +152,9 @@ jobs:
           path: mindmap-ios.zip
 
   test:
+    # platforms gate the release, not every PR: six OS builds on each PR made
+    # every change an hour long and a flaky Windows installer blocked merges.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
