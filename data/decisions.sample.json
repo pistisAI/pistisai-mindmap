@@ -1,0 +1,16 @@
+{
+  "decisions": [
+    {
+      "id": "p32",
+      "kind": "person",
+      "decision": "confirmed",
+      "at": "2026-12-10T00:00:00-05:00"
+    },
+    {
+      "id": "p39",
+      "kind": "person",
+      "decision": "rejected",
+      "at": "2026-12-10T00:00:00-05:00"
+    }
+  ]
+}

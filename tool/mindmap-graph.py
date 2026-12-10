@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+from typing import Iterable
 
 def record_dir() -> str:
     """Where the record lives. Same default the app uses, so the two agree."""
@@ -38,6 +39,62 @@ def paths() -> tuple[str, str, str | None]:
     tx = os.environ.get("PISTISAI_MINDMAP_BUDGET") or os.path.join(d, "budget-tx.json")
     out = os.environ.get("PISTISAI_MINDMAP_GRAPH")     # None: beside the record
     return md, tx, out
+
+
+def decisions_path(md_path: str) -> str | None:
+    """Where the decision file lives for this record.
+
+    `PISTISAI_MINDMAP_DECISIONS` overrides for tests and the demo regenerate;
+    otherwise it sits beside the record, the same place the app will write one.
+    """
+    override = os.environ.get("PISTISAI_MINDMAP_DECISIONS")
+    if override:
+        return override
+    return os.path.join(os.path.dirname(os.path.abspath(md_path)), "decisions.json")
+
+
+def load_decisions(md_path: str) -> dict[str, dict]:
+    """Read the decision file once, key by entity id.
+
+    A missing file is the common case for a fresh record; absent decisions mean
+    every proposal stays proposed. An unreadable or malformed file is a build
+    error: a corrupt decision store would silently re-propose what the owner
+    already rejected.
+    """
+    path = decisions_path(md_path)
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        raw = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"{path}: decisions file is unreadable: {exc}")
+    decisions = raw.get("decisions") if isinstance(raw, dict) else None
+    if not isinstance(decisions, list):
+        raise SystemExit(f"{path}: 'decisions' must be a list")
+    out: dict[str, dict] = {}
+    for entry in decisions:
+        if not isinstance(entry, dict):
+            continue
+        eid = entry.get("id")
+        state = entry.get("decision")
+        if not eid or state not in {"confirmed", "rejected"}:
+            continue
+        out[eid] = {"kind": entry.get("kind"), "decision": state,
+                    "at": entry.get("at")}
+    return out
+
+
+def index_entities_by_id(sections: list[dict]) -> dict[str, dict]:
+    """Map entity-marker ids to their marker record (with line and section).
+
+    Lets us look up an entity from its proposal id when the decision file names
+    it; the builder does not emit entity records elsewhere with their id.
+    """
+    out: dict[str, dict] = {}
+    for sec in sections:
+        for e in sec.get("entities", []):
+            out[e["id"]] = {**e, "_section": sec}
+    return out
 
 BOLD = re.compile(r"\*\*(.+?)\*\*")
 LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
@@ -134,7 +191,14 @@ def clean_name(span):
     return t.strip(), aliases
 
 
-def parse(path):
+def parse(path, confirmed_ids=None):
+    """Read the record, split it into sections, emit a node per section and per item.
+
+    [confirmed_ids] (id -> decision) lets an unmarked entity marker pick up a
+    kind the owner accepted; the parser only consults it for entities, not for
+    people, because people go through `people_from` separately.
+    """
+    confirmed_ids = confirmed_ids or {}
     lines = open(path, encoding="utf-8").read().splitlines()
     meta, sections, cur = {}, [], None
     for i, raw in enumerate(lines, start=1):
@@ -231,6 +295,7 @@ def parse(path):
                           "profile": sec.get("profile", "personal")})
             edges.append({"from": nid, "type": "about", "to": sec["id"], "source": f"line {it['line']}"})
         for e in sec.get("entities", []):
+            decision = confirmed_ids.get(e["id"])
             node = {"id": e["id"], "type": "entity", "label": humanize(e["id"]),
                     "source": f"{os.path.basename(path)}:{e['line']}", "as_of": sec.get("as_of"),
                     "profile": e.get("profile") or sec.get("profile", "personal"),
@@ -238,7 +303,11 @@ def parse(path):
             if e.get("kind"):
                 node["kind"] = e["kind"]
                 node["kind_confidence"] = "stated"
-            if e.get("kind") == "asset" and e.get("role"):
+            elif decision:
+                # An unmarked entity the owner accepted picks up a kind now.
+                node["kind"] = decision.get("kind") or node["label"].lower().replace(" ", "_")
+                node["kind_confidence"] = "stated"
+            if (node.get("kind") == "asset" and e.get("role")):
                 node["role"] = e["role"]
             nodes.append(node)
             edges.append({"from": e["id"], "type": "section_of", "to": sec["id"],
@@ -246,8 +315,16 @@ def parse(path):
     return meta, sections, nodes, edges
 
 
-def people_from(sections, nodes, edges):
-    """People are read from the record; aliases come from the head of their own bullet."""
+def people_from(sections, nodes, edges, rejected_ids=None):
+    """People are read from the record; aliases come from the head of their own bullet.
+
+    Person ids are derived from the line they were introduced on, never from
+    document order: a later decision store keys every entry by id, and removing
+    a rejected person must not shift the ids of everyone else. A rejected id in
+    [rejected_ids] is dropped here so it never gains a `mentions` or
+    `co_mentions` edge in the first place — those edges are not retconned out.
+    """
+    rejected_ids = set(rejected_ids or ())
     found, order = {}, []
     for sec in sections:
         people_section = bool(PEOPLE_SECTION.search(sec["title"]))
@@ -258,12 +335,17 @@ def people_from(sections, nodes, edges):
             if not (people_section or ROLE_CUE.match((it.get("role") or "").strip())):
                 continue
             key = p["name"].lower()
+            cand_id = f"p{it['person_line']}"
+            if cand_id in rejected_ids:
+                # The proposal that pointed at this person was rejected: skip
+                # them entirely so a stale `mentions` edge never lands.
+                continue
             if key in found:
                 for a in p["aliases"]:
                     if a not in found[key]["aliases"]:
                         found[key]["aliases"].append(a)
                 continue
-            rec = {"id": f"p{len(order)}", "name": p["name"], "aliases": list(p["aliases"]),
+            rec = {"id": cand_id, "name": p["name"], "aliases": list(p["aliases"]),
                    "role": it.get("role", ""), "profile": it.get("person_profile", "personal"),
                    "line": it["person_line"], "claim_ids": [], "sections": []}
             found[key] = rec
@@ -438,24 +520,32 @@ def validate_kinds(sections, vocabulary, md_path):
                 )
 
 
-def proposals_from(sections, people, md_path):
+def proposals_from(sections, people, md_path, decisions=None):
     """Every build computes what the record left untyped, with its evidence line.
 
     Nothing is auto-accepted: a heuristic match (`**Name** — role`) and an entity
     marker without a `kind` both end up here as `proposed`, and only the owner
-    confirms them.
+    confirms them. A confirmed or rejected decision removes the proposal from
+    the queue: confirmed because it has folded into the next build as `stated`;
+    rejected because the heuristic was wrong and the name does not belong.
     """
+    decisions = decisions or {}
     out = []
     for rec in people:
+        if decisions.get(rec["id"], {}).get("decision") in ("confirmed", "rejected"):
+            continue
         out.append({"id": rec["id"], "kind": "person", "label": rec["name"],
                     "evidence": f"{os.path.basename(md_path)}:{rec['line']}",
                     "status": "proposed"})
     for sec in sections:
         for e in sec.get("entities", []):
-            if not e.get("kind"):
-                out.append({"id": e["id"], "kind": None, "label": humanize(e["id"]),
-                            "evidence": f"{os.path.basename(md_path)}:{e['line']}",
-                            "status": "proposed"})
+            if e.get("kind"):
+                continue
+            if decisions.get(e["id"], {}).get("decision") in ("confirmed", "rejected"):
+                continue
+            out.append({"id": e["id"], "kind": None, "label": humanize(e["id"]),
+                        "evidence": f"{os.path.basename(md_path)}:{e['line']}",
+                        "status": "proposed"})
     return out
 
 
@@ -474,20 +564,29 @@ def main(argv=None):
     # instance's directory: building a fixture must not overwrite a real map.
     out_path = args.out or os.path.join(os.path.dirname(os.path.abspath(md_path)), "graph.json")
     md = open(md_path, encoding="utf-8").read()
-    meta, sections, nodes, edges = parse(md_path)
+    decisions = load_decisions(md_path)
+    rejected_ids = {eid for eid, d in decisions.items() if d["decision"] == "rejected"}
+    confirmed_ids = {eid: d for eid, d in decisions.items() if d["decision"] == "confirmed"}
+    meta, sections, nodes, edges = parse(md_path, confirmed_ids=confirmed_ids)
     vocabulary, vocab_meta = resolve_vocabulary(md_path)
     vocabulary = {**vocabulary, **vocab_meta}
     validate_kinds(sections, vocabulary, md_path)
-    people = people_from(sections, nodes, edges)
+    people = people_from(sections, nodes, edges, rejected_ids=rejected_ids)
     agent = agent_from(md, md_path, sections, nodes, edges)
     subject = subject_from(md, nodes)
-    proposals = proposals_from(sections, people, md_path)
+    proposals = proposals_from(sections, people, md_path, decisions=decisions)
     if args.propose:
         print(json.dumps(proposals, indent=2, ensure_ascii=False))
         return
     for rec in people:
+        # A confirmed proposal folds into the next build as `stated`: the
+        # heuristic read a person, the owner accepted it, and from now on
+        # nothing about that node is open.
+        decision = confirmed_ids.get(rec["id"])
+        confidence = "stated" if decision else "proposed"
+        kind = decision["kind"] if decision and decision.get("kind") else "person"
         nodes.append({"id": rec["id"], "type": "person", "label": rec["name"],
-                      "kind": "person", "kind_confidence": "proposed",
+                      "kind": kind, "kind_confidence": confidence,
                       "detail": rec["role"], "source": f"{os.path.basename(md_path)}:{rec['line']}",
                       "as_of": None, "profile": rec["profile"],
                       "aliases": rec["aliases"]})
@@ -505,7 +604,8 @@ def main(argv=None):
                       "lens": s.get("lens", "map"),
                       "sources": s.get("sources", [])} for s in sections],
         "people": [{"id": r["id"], "name": r["name"], "aliases": r["aliases"], "role": r["role"],
-                    "kind": "person", "kind_confidence": "proposed",
+                    "kind": (confirmed_ids.get(r["id"], {}).get("kind") or "person"),
+                    "kind_confidence": "stated" if r["id"] in confirmed_ids else "proposed",
                     "profile": r["profile"], "line": r["line"], "claim_ids": r["claim_ids"],
                     "sections": r["sections"], "mentions": r.get("mentions", len(r["claim_ids"])),
                     "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen")}

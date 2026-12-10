@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'src/fetch.dart';
 import 'src/open.dart';
 import 'src/record_path.dart';
+import 'src/decisions.dart';
 import 'src/server/web_server.dart';
 import 'src/build_info.dart';
 import 'src/cartography_3d.dart';
@@ -748,6 +749,11 @@ class _ShellState extends State<Shell> {
   late bool _needSetup = widget.showSetup && setupNeeded();
   String? _recordDir;
 
+  /// Built once per app run: the desktop build writes through `dart:io`, the
+  /// web build reports unsupported. The store's identity never changes so the
+  /// view tree can pass references down without rebuilding it.
+  final DecisionStore _decisions = buildDecisionStore();
+
   @override
   void initState() {
     super.initState();
@@ -787,6 +793,18 @@ class _ShellState extends State<Shell> {
   Future<void> _openShare() async {
     await showDialog<void>(context: context, builder: (_) => const ShareDialog());
     if (mounted) setState(() => _sharing = localWebServer.running);
+  }
+
+  /// Persist a decision and reload the graph so the next draw reflects it.
+  /// The reload is what makes the decision "survive": a stale `graph.json`
+  /// would still show the proposal, even though the decisions file already
+  /// has the row.
+  Future<DecisionWrite> _onDecision(Decision entry) async {
+    final result = await _decisions.save(entry);
+    if (result is DecisionSaved && mounted) {
+      setState(() => _future = GraphData.load(forceDemo: _forceDemo, record: _recordUri));
+    }
+    return result;
   }
 
   @override
@@ -888,8 +906,9 @@ class _ShellState extends State<Shell> {
                         key: ValueKey('map-$_homeTick'),
                         data: g,
                         profile: profile,
-                        sources: _sources),
-                    PeopleLens(data: g, profile: profile),
+                        sources: _sources,
+                        onDecision: _onDecision),
+                    PeopleLens(data: g, profile: profile, onDecision: _onDecision),
                     BudgetLens(
                         tx: g.tx,
                         recordSections: [
@@ -1125,7 +1144,9 @@ class MapLens extends StatefulWidget {
   final GraphData data;
   final String profile;
   final Map<String, SourceDoc> sources;
-  const MapLens({super.key, required this.data, required this.profile, this.sources = const {}});
+  final Future<DecisionWrite> Function(Decision) onDecision;
+  const MapLens({super.key, required this.data, required this.profile,
+      this.sources = const {}, required this.onDecision});
   @override
   State<MapLens> createState() => _MapLensState();
 }
@@ -1341,12 +1362,14 @@ class _PeopleGraph extends StatelessWidget {
   final List<CoMention> links;
   final void Function(String) onOpen;
   final TypeRegistry? registry;
+  final Future<DecisionWrite> Function(Decision) onDecision;
   const _PeopleGraph({
     required this.people,
     required this.total,
     required this.links,
     required this.onOpen,
     this.registry,
+    required this.onDecision,
   });
 
   @override
@@ -1395,7 +1418,10 @@ class _PeopleGraph extends StatelessWidget {
               for (final l in links)
                 if (l.other(p.id) != null) l
             ]..sort((a, b) => b.weight.compareTo(a.weight));
-            return _NodeInspector(
+            // The kind to confirm as defaults to "person" because that is the
+            // heuristic's read. The owner can change it in the dialog.
+            final slot = ProposalSlot(p.id, 'person', p.name);
+            return NodeInspector(
               rows: [
                 ('named', '${p.mentions} ${p.mentions == 1 ? 'time' : 'times'}'),
                 ('last mentioned', p.lastSeen ?? 'no dated mention'),
@@ -1413,6 +1439,28 @@ class _PeopleGraph extends StatelessWidget {
                 ('Open page', () => onOpen(p.id)),
                 ('Copy link', () => _copy('?tab=people&person=${p.id}')),
               ],
+              confidence: p.confidence,
+              proposal: slot,
+              onConfirm: (kind) async {
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                final w = await onDecision(Decision(
+                  id: p.id,
+                  kind: kind,
+                  decision: 'confirmed',
+                  at: _nowIso(),
+                ));
+                return _showAfterMessenger(messenger, w, 'confirmed', kind ?? 'person');
+              },
+              onReject: () async {
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                final w = await onDecision(Decision(
+                  id: p.id,
+                  kind: 'person',
+                  decision: 'rejected',
+                  at: _nowIso(),
+                ));
+                return _showAfterMessenger(messenger, w, 'rejected', null);
+              },
             );
           },
           emptyNote: 'Nothing matches that filter',
@@ -1420,6 +1468,36 @@ class _PeopleGraph extends StatelessWidget {
       ),
     ]);
   }
+}
+
+/// Stamped in the decisions file at the moment the user tapped Confirm or
+/// Reject; the builder does not parse it, but the file is auditable.
+String _nowIso() {
+  final d = DateTime.now().toUtc();
+  return d.toIso8601String();
+}
+
+/// Surface the result of a decision without throwing — the inspector stays
+/// open either way, and a failed write on the web build tells the owner where
+/// the desktop build lives. The messenger is captured before the await so the
+/// BuildContext is never read after the async gap; the analyzer trusts it.
+Future<void> _showAfterMessenger(ScaffoldMessengerState? messenger,
+    DecisionWrite w, String kind, String? pickedKind) async {
+  if (messenger == null) return;
+  final body = switch (w) {
+    DecisionSaved() => switch (kind) {
+        'confirmed' => 'Confirmed · next build will mark it as ${pickedKind ?? 'stated'}.',
+        'rejected' => 'Rejected · next build will drop it.',
+        _ => 'Saved.',
+      },
+    DecisionUnsupported(:final hint) => hint,
+  };
+  messenger.showSnackBar(SnackBar(
+    content: Text(body, style: ts(12, color: T.ink)),
+    backgroundColor: T.card,
+    behavior: SnackBarBehavior.floating,
+    duration: const Duration(seconds: 4),
+  ));
 }
 
 /// Sections as a map: sized by claim count, joined where they cite the same document.
@@ -1544,7 +1622,7 @@ class _MapGraph extends StatelessWidget {
             if (i != null) {
               final sec = data.sections[i];
               final kept = data.agent != null && data.agent!.keepsSection(sec.n);
-              return _NodeInspector(
+              return NodeInspector(
                 rows: [
                   ('section', '§${sec.n} · ${sec.lens}'),
                   ('claims', '${sec.claims.length}'),
@@ -1563,7 +1641,7 @@ class _MapGraph extends StatelessWidget {
               );
             }
             final e = entityById[node.id]!;
-            return _NodeInspector(
+            return NodeInspector(
               rows: [
                 ('kind', kindLabel(data.typeRegistry, e.kind)),
                 ('in section', '§${data.sectionById(e.section)?.n ?? ''}'),
@@ -1591,7 +1669,18 @@ void _copy(String text) {
 
 /// What a clicked node expands into: the facts the record holds about it, the things it
 /// is tied to, and the few actions that make sense on it.
-class _NodeInspector extends StatelessWidget {
+/// One confirm/reject-able proposal attached to a node. Both fields are the
+/// proposal's own: a person detected heuristically has `kind: "person"`, an
+/// unmarked entity marker has `kind: null`. The dialog reuses the same kind
+/// selector either way.
+class ProposalSlot {
+  final String id;
+  final String? proposedKind;
+  final String label;
+  const ProposalSlot(this.id, this.proposedKind, this.label);
+}
+
+class NodeInspector extends StatefulWidget {
   final List<(String, String)> rows;
   final String note;
   final List<(String, String)> relations;
@@ -1600,28 +1689,92 @@ class _NodeInspector extends StatelessWidget {
   /// The typing confidence, shown as a badge above the rows when the node is
   /// typed (or proposed). Null for structural nodes the view types itself.
   final String? confidence;
-  const _NodeInspector({
+
+  /// When set and the node is `proposed`, the inspector renders Confirm and
+  /// Reject buttons. The callbacks do the actual persistence; the dialog is
+  /// only the picker for the kind to confirm as.
+  final ProposalSlot? proposal;
+
+  /// Called with the chosen kind (or the proposal's original kind when the
+  /// user just taps Confirm with the default). The parent persists, then
+  /// reloads the graph so the next draw reflects the new state.
+  final Future<void> Function(String? kind)? onConfirm;
+
+  /// Called when the user rejects the proposal. Same contract: persist, then
+  /// reload. A rejection does not need a kind.
+  final Future<void> Function()? onReject;
+
+  const NodeInspector({
+    super.key,
     required this.rows,
     required this.relations,
     required this.actions,
     this.note = '',
     this.confidence,
+    this.proposal,
+    this.onConfirm,
+    this.onReject,
   });
 
   @override
+  State<NodeInspector> createState() => NodeInspectorState();
+}
+
+class NodeInspectorState extends State<NodeInspector> {
+  bool _busy = false;
+  String? _lastResult;
+
+  Future<void> _confirm() async {
+    final proposal = widget.proposal;
+    final onConfirm = widget.onConfirm;
+    if (proposal == null || onConfirm == null) return;
+    final picked = await _pickKind(context, proposal.proposedKind);
+    if (picked == null) return; // cancelled
+    setState(() => _busy = true);
+    try {
+      await onConfirm(picked.kind);
+      if (!mounted) return;
+      setState(() => _lastResult = 'confirmed · ${picked.kind}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reject() async {
+    final onReject = widget.onReject;
+    if (onReject == null) return;
+    setState(() => _busy = true);
+    try {
+      await onReject();
+      if (!mounted) return;
+      setState(() => _lastResult = 'rejected · saved locally');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final showDecision = widget.proposal != null && widget.confidence == 'proposed';
+    final allActions = <(String, VoidCallback)>[
+      ...widget.actions,
+      if (showDecision && !_busy && widget.onConfirm != null)
+        ('Confirm', _confirm),
+      if (showDecision && !_busy && widget.onReject != null)
+        ('Reject', _reject),
+    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (confidence != null) ...[
-          ConfidenceBadge(confidence: confidence!),
+        if (widget.confidence != null) ...[
+          ConfidenceBadge(confidence: widget.confidence!),
           const SizedBox(height: 8),
         ],
-        if (note.isNotEmpty) ...[
-          Text(note, style: ts(11.5, color: T.muted, height: 1.4)),
+        if (widget.note.isNotEmpty) ...[
+          Text(widget.note, style: ts(11.5, color: T.muted, height: 1.4)),
           const SizedBox(height: 10),
         ],
-        for (final (k, v) in rows)
+        for (final (k, v) in widget.rows)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Row(children: [
@@ -1629,11 +1782,11 @@ class _NodeInspector extends StatelessWidget {
               Expanded(child: Text(v, style: ts(11.5, color: T.body))),
             ]),
           ),
-        if (relations.isNotEmpty) ...[
+        if (widget.relations.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text('TIED TO', style: ts(9.5, weight: 600, color: T.faint, track: 0.8)),
           const SizedBox(height: 5),
-          for (final (label, how) in relations)
+          for (final (label, how) in widget.relations)
             Padding(
               padding: const EdgeInsets.only(bottom: 3),
               child: Row(children: [
@@ -1648,9 +1801,13 @@ class _NodeInspector extends StatelessWidget {
               ]),
             ),
         ],
+        if (_lastResult != null) ...[
+          const SizedBox(height: 10),
+          Text(_lastResult!, style: ts(10.5, color: T.muted)),
+        ],
         const SizedBox(height: 12),
         Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final (label, tap) in actions)
+          for (final (label, tap) in allActions)
             InkWell(
               onTap: tap,
               borderRadius: BorderRadius.circular(4),
@@ -1668,6 +1825,57 @@ class _NodeInspector extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Open a dialog asking which kind to confirm as. Returns the chosen kind, or
+/// null when the user cancels. The dialog defaults to the kind the heuristic
+/// proposed (a person stays a person unless the owner says otherwise).
+Future<_PickedKind?> _pickKind(BuildContext context, String? proposed) async {
+  final controller = TextEditingController(text: proposed ?? '');
+  final kinds = <String>{'person', 'organisation', 'obligation', 'money',
+                          'asset', 'place'};
+  return showDialog<_PickedKind>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Confirm the type'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('The kind to confirm as. Pick one, or type your own.'),
+        const SizedBox(height: 12),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final k in kinds)
+            ChoiceChip(
+              label: Text(k),
+              selected: controller.text == k,
+              onSelected: (sel) {
+                if (sel) controller.text = k;
+              },
+            ),
+        ]),
+        const SizedBox(height: 12),
+        TextField(
+          controller: controller,
+          decoration: const InputDecoration(labelText: 'kind'),
+          autofocus: true,
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () {
+            final v = controller.text.trim();
+            if (v.isEmpty) return;
+            Navigator.of(ctx).pop(_PickedKind(v));
+          },
+          child: const Text('Confirm'),
+        ),
+      ],
+    ),
+  );
+}
+
+class _PickedKind {
+  final String kind;
+  const _PickedKind(this.kind);
 }
 
 /// Balanced columns: each block goes to the currently shortest column, so a tall
@@ -2357,7 +2565,9 @@ class _SetupWizardState extends State<SetupWizard> {
 class PeopleLens extends StatefulWidget {
   final GraphData data;
   final String profile;
-  const PeopleLens({super.key, required this.data, required this.profile});
+  final Future<DecisionWrite> Function(Decision) onDecision;
+  const PeopleLens({super.key, required this.data, required this.profile,
+      required this.onDecision});
   @override
   State<PeopleLens> createState() => _PeopleLensState();
 }
@@ -2522,6 +2732,7 @@ class _PeopleLensState extends State<PeopleLens> {
                           links: widget.data.coMentions,
                           onOpen: (id) => setState(() => _open = id),
                           registry: widget.data.typeRegistry,
+                          onDecision: widget.onDecision,
                         )
                       : _PeopleGrid(
                           people: shown, total: all.length, onOpen: (id) => setState(() => _open = id)))
