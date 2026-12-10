@@ -2877,7 +2877,7 @@ class _RecordPanel extends StatelessWidget {
         for (final sec in sections) {
           for (final c in sec.claims) {
             if (c.source.contains(':')) {
-              return '${c.source.split(':').first.split('/').last} · ·N is a line in it';
+              return '${c.source.split(':').first.split('/').last} · lines below point into it';
             }
           }
         }

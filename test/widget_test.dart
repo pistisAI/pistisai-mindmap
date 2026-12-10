@@ -310,11 +310,16 @@ void main() {
         Claim('Fixed costs are 2.7k a month.', 'demo-record.md:47', 0),
       ], const [], lens: 'budget'),
     ];
+    // the record panel sits below the folded transaction list; a short surface
+    // never builds it, so the test must give the list room to reach it
+    tester.view.physicalSize = const Size(1400, 2600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: BudgetLens(tx: const [], recordSections: sections)),
     ));
     await tester.pumpAndSettle();
-    expect(find.textContaining('demo-record.md · ·N is a line in it'), findsOneWidget);
+    expect(find.textContaining('demo-record.md · lines below point into it'), findsOneWidget);
     expect(find.text('·46'), findsOneWidget);
     expect(find.text('·47'), findsOneWidget);
     // the filename must not appear again beside each claim
