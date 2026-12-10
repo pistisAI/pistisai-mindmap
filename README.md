@@ -118,6 +118,38 @@ Five hundred and twenty-one invented transactions: category bars, in/out by mont
 largest expenses, the running balance, and — at the bottom — the statements the record makes
 about money, each with the line it came from.
 
+## Things have kinds, and kinds have provenance
+
+A record is prose, but the things in it — a person, a lease, a van, a bank statement — are
+entities. The app draws each one by **hue, shape and label together**, never by colour alone,
+from a vocabulary of six kinds that lives in `types.json`:
+
+| Kind | What it covers |
+|---|---|
+| Person | someone named in the record |
+| Organisation | a company, an agency, a landlord |
+| Obligation | a contract, a renewal, a lease, a notice period |
+| Money | a bucket of money, an account, a recurring cost |
+| Asset | something held — the van, the bench, or the paper that proves a thing |
+| Place | an address, a unit, a site |
+
+Two ways a thing gets its kind, and the map never confuses them:
+
+- **Stated** — the record says so: `<!-- entity: lease-mill-street kind=obligation -->` under a
+  bullet, or `<!-- type: money -->` under a heading, which makes the whole section an entity.
+- **Proposed** — the builder noticed a `**Name** — role` bullet and suggests a kind, with the
+  line it read. Proposed things draw with a dashed outline and a badge, and only the **Untyped**
+  review lists them. Nothing is ever silently typed.
+
+A kind that is not in the resolved vocabulary **fails the build** and names the kind and the file.
+That is deliberate: a grey fallback would quietly reinterpret something you declared.
+
+The vocabulary resolves in one order — the record's own `types.json` if it has one, otherwise the
+one shipped with the app — and every build stamps which file it read and its hash into
+`graph.json`. So when a drawing changes, you can tell whether the record moved or the palette did.
+A record that carries its own vocabulary keeps drawing the same way through an app upgrade, which
+is what makes a map citable a year later.
+
 ## Honest by design
 
 - **A view, never the register.** Mindmap draws what the records say; it never becomes the
