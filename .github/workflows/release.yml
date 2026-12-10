@@ -54,6 +54,17 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && 'master' || github.sha }}
           fetch-depth: 0
 
+      # The footer shows the version, so a bump makes docs/*.png stale in the
+      # same commit that changes it. The screenshots are re-rendered here, before
+      # the commit and the tag, so a released build and its pictures always agree.
+      - uses: subosito/flutter-action@v2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          flutter-version: 3.47.9
+      - name: Tools for the capture
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 -m pip install --quiet pillow numpy websockets
+
       - name: Resolve or bump the version
         id: v
         env:
@@ -97,6 +108,9 @@ jobs:
             # the app reports its own version from a generated constant; a release
             # that bumps pubspec without regenerating it ships a stale footer
             python3 tool/sync_version.py
+            flutter pub get
+            OUT=/tmp/shots PORT=8199 bash tool/screenshots.sh >/dev/null
+            cp /tmp/shots/*.png docs/
             git -c user.name="github-actions[bot]" \
                 -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
                 commit -am "release: ${VERSION}+${BUILD}"
