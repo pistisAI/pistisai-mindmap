@@ -109,6 +109,34 @@ class BuilderTest(unittest.TestCase):
         self.assertIsNone(g["agent"])
         self.assertFalse([e for e in g["edges"] if e["type"] == "keeps"])
 
+    def test_a_record_without_its_own_vocabulary_uses_the_shipped_default(self):
+        vocab = self.g["vocabulary"]
+        self.assertEqual(vocab["schema"], "pistisai.types/1")
+        self.assertEqual(len(vocab["entity_types"]), 6)
+        self.assertEqual(vocab["max_visible_entity_types"], 6)
+        self.assertEqual([r["type"] for r in vocab["relation_types"]],
+                         ["owes", "part_of", "evidenced_by"])
+        self.assertEqual(vocab["cooccurrence"]["style"], "dashed")
+        self.assertTrue(vocab["sha256"], "the file read must be identified by its hash")
+
+    def test_a_record_may_carry_its_own_vocabulary_and_it_wins(self):
+        import json as _json
+        own = {"schema": "pistisai.types/1", "max_visible_entity_types": 6,
+               "entity_types": self.g["vocabulary"]["entity_types"] + [
+                   {"type": "licence", "label": "Licence", "hue": 300, "shape": "octagon"}],
+               "relation_types": self.g["vocabulary"]["relation_types"],
+               "cooccurrence": self.g["vocabulary"]["cooccurrence"], "asset_roles": ["durable", "evidence"]}
+        path = os.path.join(self.dir, "types.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            _json.dump(own, fh)
+        subprocess.run([sys.executable, BUILDER, "--md", self.md], capture_output=True, text=True)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = _json.load(fh)
+        kinds = [e["type"] for e in g["vocabulary"]["entity_types"]]
+        self.assertIn("licence", kinds)
+        self.assertTrue(g["vocabulary"]["source"].endswith("types.json"))
+        self.assertNotEqual(g["vocabulary"]["sha256"], self.g["vocabulary"]["sha256"])
+
     def test_sources_name_the_record_that_was_read(self):
         for n in self.g["nodes"]:
             self.assertNotIn("christopher", (n.get("source") or "").lower())

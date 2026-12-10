@@ -1,0 +1,68 @@
+{
+  "schema": "pistisai.types/1",
+  "max_visible_entity_types": 6,
+  "entity_types": [
+    {
+      "type": "person",
+      "label": "Person",
+      "hue": 45,
+      "shape": "circle"
+    },
+    {
+      "type": "organisation",
+      "label": "Organisation",
+      "hue": 205,
+      "shape": "diamond"
+    },
+    {
+      "type": "obligation",
+      "label": "Obligation",
+      "hue": 352,
+      "shape": "hexagon"
+    },
+    {
+      "type": "money",
+      "label": "Money",
+      "hue": 120,
+      "shape": "square"
+    },
+    {
+      "type": "asset",
+      "label": "Asset",
+      "hue": 272,
+      "shape": "triangle"
+    },
+    {
+      "type": "place",
+      "label": "Place",
+      "hue": 25,
+      "shape": "pentagon"
+    }
+  ],
+  "relation_types": [
+    {
+      "type": "owes",
+      "label": "owes",
+      "style": "solid"
+    },
+    {
+      "type": "part_of",
+      "label": "part of",
+      "style": "solid"
+    },
+    {
+      "type": "evidenced_by",
+      "label": "evidenced by",
+      "style": "solid"
+    }
+  ],
+  "cooccurrence": {
+    "type": "co_mentions",
+    "label": "mentioned with",
+    "style": "dashed"
+  },
+  "asset_roles": [
+    "durable",
+    "evidence"
+  ]
+}
