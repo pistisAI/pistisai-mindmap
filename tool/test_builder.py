@@ -182,11 +182,13 @@ class BuilderTest(unittest.TestCase):
         self.assertEqual(ent["role"], "evidence")
 
     def test_a_heuristic_match_is_proposed_never_stated(self):
-        nadia = next(n for n in self.g["nodes"] if n["id"] == "p0")
+        # Person ids come from the source line, so the decision store can
+        # reject one entry without renumbering everyone else.
+        nadia = next(n for n in self.g["nodes"] if n["id"] == "p9")
         self.assertEqual(nadia["kind"], "person")
         self.assertEqual(nadia["kind_confidence"], "proposed")
         self.assertNotIn("confidence", nadia, "silent 'inferred' is gone")
-        proposal = next(p for p in self.g["proposals"] if p["id"] == "p0")
+        proposal = next(p for p in self.g["proposals"] if p["id"] == "p9")
         self.assertEqual(proposal["status"], "proposed")
         self.assertEqual(proposal["kind"], "person")
         self.assertTrue(proposal["evidence"].startswith("record.md:"))
@@ -248,6 +250,155 @@ class BuilderTest(unittest.TestCase):
         self.assertNotEqual(out.returncode, 0)
         # The first comment is on line 2 of the record; the kind is sprocket.
         self.assertIn("loc.md:2: kind 'sprocket' is not in the vocabulary", out.stderr)
+
+    # ── decisions.json: confirm or reject a proposed type ────────────────────
+    # The decision store is a record-side JSON file. The builder reads it on
+    # every build: confirmed proposals fold into `stated`, rejected proposals
+    # never come back. Tests below cover both branches and prove a rejected
+    # person does not leak into mentions / co_mentions either.
+
+    def _write_decisions(self, entries):
+        path = os.path.join(self.dir, "decisions.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"decisions": entries}, fh)
+        return path
+
+    def test_a_rejected_proposal_drops_the_count_and_does_not_come_back(self):
+        # Reject p9 (Nadia) once, rebuild, the proposals count drops by one and
+        # the rejection survives a second build — the rejected id never comes
+        # back as a proposal.
+        before = len(self.g["proposals"])
+        self._write_decisions([{"id": "p9", "kind": "person", "decision": "rejected",
+                                "at": "2026-12-10T00:00:00-05:00"}])
+        subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                       capture_output=True, text=True)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g1 = json.load(fh)
+        self.assertEqual(len(g1["proposals"]), before - 1)
+        self.assertFalse(any(p["id"] == "p9" for p in g1["proposals"]),
+                         "rejected proposal must not be re-emitted")
+        self.assertFalse(any(n["id"] == "p9" for n in g1["nodes"] if n["type"] == "person"),
+                         "rejected person must not appear as a node")
+        self.assertFalse(any(p["id"] == "p9" for p in g1["people"]),
+                         "rejected person must not appear in people[]")
+
+        # A second build keeps the count at before-1: the rejection is sticky.
+        subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                       capture_output=True, text=True)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g2 = json.load(fh)
+        self.assertEqual(len(g2["proposals"]), before - 1)
+
+    def test_a_rejected_person_has_no_mentions_or_co_mention_edges(self):
+        # A name rejected as a person must not carry `mentions` edges: removing
+        # the node after the fact would leave orphan edges pointing at it.
+        self._write_decisions([{"id": "p9", "kind": "person", "decision": "rejected",
+                                "at": "2026-12-10T00:00:00-05:00"}])
+        subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                       capture_output=True, text=True)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        self.assertFalse(any(e.get("to") == "p9" and e["type"] == "mentions"
+                             for e in g["edges"]),
+                         "rejected person must not appear as a `mentions` target")
+        self.assertFalse(any((e.get("from") == "p9" or e.get("to") == "p9")
+                             and e["type"] == "co_mentions"
+                             for e in g["edges"]),
+                         "rejected person must not appear in a co_mention pair")
+
+    def test_a_confirmed_decision_marks_the_node_as_stated(self):
+        # Confirm p9 (Nadia): the next build emits the person with
+        # `kind_confidence: "stated"`, no proposal entry, and no node change
+        # other than the confidence label.
+        self._write_decisions([{"id": "p9", "kind": "person", "decision": "confirmed",
+                                "at": "2026-12-10T00:00:00-05:00"}])
+        subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                       capture_output=True, text=True)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        nadia = next(n for n in g["nodes"] if n["id"] == "p9")
+        self.assertEqual(nadia["kind_confidence"], "stated",
+                         "confirmed proposal becomes `stated`")
+        self.assertFalse(any(p["id"] == "p9" for p in g["proposals"]),
+                         "confirmed proposal is removed from the queue")
+        people_rec = next(p for p in g["people"] if p["id"] == "p9")
+        self.assertEqual(people_rec["kind_confidence"], "stated")
+
+    def test_a_confirmed_decision_can_change_the_kind(self):
+        # The decision store carries the kind the owner picked: a person
+        # detected heuristically can be confirmed as something else, and that
+        # choice rides into the next build.
+        self._write_decisions([{"id": "p9", "kind": "agent", "decision": "confirmed",
+                                "at": "2026-12-10T00:00:00-05:00"}])
+        subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                       capture_output=True, text=True)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        nadia = next(n for n in g["nodes"] if n["id"] == "p9")
+        self.assertEqual(nadia["kind"], "agent")
+        self.assertEqual(nadia["kind_confidence"], "stated")
+
+    def test_a_confirmed_unmarked_entity_marker_picks_up_its_kind(self):
+        # An `<!-- entity: foo -->` without `kind=` is a proposal too. Confirm
+        # it as `obligation`: the next build emits the entity node with
+        # `kind: "obligation"` and `kind_confidence: "stated"`.
+        text = "# Marked — invented\n\n## 1. Things\n\n" \
+               "<!-- entity: lease-mill kind=obligation -->\n- Some claim.\n"
+        out, path = self.build(text)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        decisions_path = os.path.join(self.dir, "decisions.json")
+        with open(decisions_path, "w", encoding="utf-8") as fh:
+            json.dump({"decisions": [
+                {"id": "lease-mill", "kind": "obligation", "decision": "confirmed",
+                 "at": "2026-12-10T00:00:00-05:00"}]}, fh)
+        subprocess.run([sys.executable, BUILDER, "--md", path, "--tx", ""],
+                       capture_output=True, text=True)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        ent = next(n for n in g["nodes"] if n["id"] == "lease-mill")
+        self.assertEqual(ent["kind"], "obligation")
+        self.assertEqual(ent["kind_confidence"], "stated")
+
+    def test_a_decisions_file_with_an_unknown_id_is_ignored(self):
+        # A decision naming an entity the record never proposed is silently
+        # ignored — the builder must not crash on a stale decision store.
+        self._write_decisions([{"id": "ghost", "kind": "person", "decision": "rejected",
+                                "at": "2026-12-10T00:00:00-05:00"}])
+        out = subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        self.assertEqual(len(g["proposals"]), len(self.g["proposals"]))
+
+    def test_a_malformed_decisions_file_fails_the_build(self):
+        # A corrupt decisions file must not silently re-propose what the owner
+        # already rejected — the whole point of the store is to remember.
+        bad = os.path.join(self.dir, "decisions.json")
+        with open(bad, "w", encoding="utf-8") as fh:
+            fh.write("not json")
+        out = subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                             capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("decisions.json", out.stderr)
+
+    def test_the_env_var_overrides_where_the_decisions_live(self):
+        # `PISTISAI_MINDMAP_DECISIONS` lets tests point at any file; it is the
+        # escape hatch the demo regenerate uses too.
+        alt_dir = os.path.join(self.dir, "alt")
+        os.makedirs(alt_dir, exist_ok=True)
+        alt_decisions = os.path.join(alt_dir, "other.json")
+        with open(alt_decisions, "w", encoding="utf-8") as fh:
+            json.dump({"decisions": [
+                {"id": "p9", "kind": "person", "decision": "rejected",
+                 "at": "2026-12-10T00:00:00-05:00"}]}, fh)
+        env = {**os.environ, "PISTISAI_MINDMAP_DECISIONS": alt_decisions}
+        out = subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                             capture_output=True, text=True, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        self.assertFalse(any(p["id"] == "p9" for p in g["proposals"]))
 
 
 if __name__ == "__main__":

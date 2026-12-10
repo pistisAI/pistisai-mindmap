@@ -5,6 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pistisai_mindmap/main.dart';
 import 'package:pistisai_mindmap/src/cartography_3d.dart';
+import 'package:pistisai_mindmap/src/decisions.dart';
+
+// A no-op decision store for tests that don't exercise the persistence path.
+// The widgets in this file render without anyone ever tapping Confirm or Reject.
+Future<DecisionWrite> _noDecision(Decision d) async => const DecisionSaved();
 
 // Test fixtures only — the source strings are labels, not citations to real lines.
 GraphData fake() {
@@ -46,7 +51,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal'))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal', onDecision: _noDecision))));
     await tester.pumpAndSettle();
 
     Text row(String label) => tester.widget<Text>(
@@ -65,7 +70,7 @@ void main() {
   });
 
   testWidgets('a card is a summary and opens its own page', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal'))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal', onDecision: _noDecision))));
     await tester.pumpAndSettle();
 
     // the grid summarises: claim 4 of a 6-claim section is not on the card
@@ -101,7 +106,7 @@ void main() {
       ),
     };
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: MapLens(data: data, profile: 'personal', sources: sources)),
+      home: Scaffold(body: MapLens(data: data, profile: 'personal', sources: sources, onDecision: _noDecision)),
     ));
     await tester.pumpAndSettle();
 
@@ -119,7 +124,7 @@ void main() {
   });
 
   testWidgets('sidebar filter narrows the index', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal'))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: fake(), profile: 'personal', onDecision: _noDecision))));
     await tester.pumpAndSettle();
     // no counter when nothing is filtered
     expect(find.text('12/12'), findsNothing);
@@ -294,12 +299,12 @@ void main() {
     // asset loading needs the real clock: inside testWidgets the fake one never
     // completes the platform reply
     final data = (await tester.runAsync(() => GraphData.load(forceDemo: true)))!;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PeopleLens(data: data, profile: 'personal'))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PeopleLens(data: data, profile: 'personal', onDecision: _noDecision))));
     await tester.pumpAndSettle();
     expect(find.text('Cards'), findsOneWidget);
     expect(find.text('Graph'), findsOneWidget);
 
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: data, profile: 'personal'))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MapLens(data: data, profile: 'personal', onDecision: _noDecision))));
     await tester.pumpAndSettle();
     expect(find.text('Cards'), findsOneWidget, reason: 'the map draws sections as cards by default');
     expect(find.text('Graph'), findsOneWidget);
