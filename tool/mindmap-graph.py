@@ -287,6 +287,33 @@ def people_from(sections, nodes, edges):
     return order
 
 
+SUBJECT = re.compile(r"^#\s+(.+?)\s+[—–-]\s+", re.M)
+
+
+def subject_from(md_text, nodes):
+    """Whose record this is.
+
+    The title carries it (`# Dana Whitlock — working mindmap`). The subject is a node in
+    the map like anyone else: without it the People page lists everyone the record talks
+    about except the person it is about, which is the one thing a reader looks for first.
+    """
+    m = SUBJECT.search(md_text)
+    if not m:
+        return None
+    name = m.group(1).strip()
+    if not name:
+        return None
+    first = name.split()[0]
+    hits = 0
+    for n in nodes:
+        if n["type"] != "claim":
+            continue
+        text = (n.get("detail") or n["label"] or "")
+        if re.search(r"(?<![\w-])" + re.escape(first) + r"(?![\w-])", text, re.I):
+            hits += 1
+    return {"id": "me", "name": name, "mentions": hits}
+
+
 def agent_from(md_text, md_path, sections, nodes, edges):
     """The agent's line is declared in the record, never inferred from it.
 
@@ -331,6 +358,7 @@ def main(argv=None):
     meta, sections, nodes, edges = parse(md_path)
     people = people_from(sections, nodes, edges)
     agent = agent_from(md, md_path, sections, nodes, edges)
+    subject = subject_from(md, nodes)
     for rec in people:
         nodes.append({"id": rec["id"], "type": "person", "label": rec["name"],
                       "detail": rec["role"], "source": f"{os.path.basename(md_path)}:{rec['line']}",
@@ -353,6 +381,7 @@ def main(argv=None):
                     "sections": r["sections"], "mentions": r.get("mentions", len(r["claim_ids"])),
                     "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen")}
                    for r in people],
+        "subject": subject,
         "agent": agent,
         "nodes": nodes,
         "edges": edges,
