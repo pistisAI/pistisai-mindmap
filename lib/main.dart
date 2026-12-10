@@ -8,7 +8,7 @@ import 'src/fetch.dart';
 import 'src/open.dart';
 import 'src/record_path.dart';
 import 'src/server/web_server.dart';
-import 'src/cartography.dart';
+import 'src/cartography_3d.dart';
 import 'src/setup/setup.dart';
 import 'src/url.dart';
 
