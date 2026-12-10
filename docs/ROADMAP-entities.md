@@ -125,6 +125,35 @@ file's shape and who lands it; core's internals are out of scope here.
 - Confidence enum extends to `stated | proposed | confirmed | inferred`; `inferred` remains
   legal **only** for `co_mentions` (and the existing `mentions`/person-detection edges).
 
+## Owner decisions that changed the roadmap (2026-12-10)
+
+**1. Sections are hybrid: container by default, entity when declared.**
+An `entity` is one concept. It may be marked inside a section (`<!-- entity: lease -->`) or a
+section may itself be an entity (`<!-- type: obligation -->` under the heading). A record with
+zero marked entities still renders typed — its sections carry the kinds; a record with entities
+renders with precision. `section_of` is an ordinary relation, not a parent pointer. The records
+become **projections over one store** — by section, by kind, by entity, by time — so different
+views sort the same truth instead of copying it. Consequence for phase 4: `people[]` is a second
+copy of person nodes and must be deleted in the same release that stops reading it; persons are
+entities with `kind: person`, nothing more.
+
+**2. Documents are assets with a role, not a seventh kind.**
+`asset` carries `role: durable | evidence`. The lease PDF, a bank statement and an insurance
+certificate are assets of role `evidence`; the van and the bench are `durable`. What makes them
+useful is the relation, not the kind: `evidenced_by` points an obligation at a document, which
+is what answers "which obligations have nothing behind them". A seventh kind earns its slot only
+if documents need their own retention lifecycle or series identity (hundreds of monthly
+statements as one thing); until then the role filter does the job in one line.
+
+**3. Relation verbs start at three.** `owes`, `part_of`, `evidenced_by`, plus the dashed
+`co_mentions` that claims nothing. `paid_by`, `located_at`, `signed_by` are added when a record
+asks for them, through the same registry — not guessed in advance.
+
+**Phase-list deltas:** phase 1 gains entity markers (`entity:`, `type:` on a heading) and the
+`role` field on assets; phase 2's six-type legend keeps `asset` as one entry whether the node is
+a van or a lease, with the role shown in the inspector rather than by a seventh colour;
+phase 3's involvement lens queries relations rather than reading a prebuilt structure.
+
 ## Phases
 
 ### Phase 0 — Vocabulary contract and seed (core + builder)
