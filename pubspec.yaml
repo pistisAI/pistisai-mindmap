@@ -2,7 +2,7 @@ name: pistisai_mindmap
 description: "PistisAI Mindmap — the view layer: a live graph of what the agent knows about a person or a business, with every claim traceable to its source."
 publish_to: 'none'
 license: MIT
-version: 0.10.0+21
+version: 0.10.1+22
 
 environment:
   sdk: ^3.13.7
