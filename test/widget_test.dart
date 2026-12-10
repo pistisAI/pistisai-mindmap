@@ -349,7 +349,7 @@ void main() {
       expect(joined, lessThan(apart));
     });
 
-    testWidgets('clicking a node opens it', (tester) async {
+    testWidgets('clicking a node expands it, and the panel can open the page', (tester) async {
       String? opened;
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
@@ -361,6 +361,10 @@ void main() {
               edges: edges,
               theme: theme,
               onOpen: (id) => opened = id,
+              inspector: (node) => TextButton(
+                onPressed: () => opened = node.id,
+                child: const Text('Open page'),
+              ),
             ),
           ),
         ),
@@ -368,6 +372,10 @@ void main() {
       await tester.pumpAndSettle();
       final at = layoutCartography(nodes, edges)['a']!;
       await tester.tapAt(Offset(at.dx * 800, at.dy * 600));
+      await tester.pumpAndSettle();
+      expect(find.text('Open page'), findsOneWidget, reason: 'a click expands the node first');
+      expect(opened, isNull, reason: 'a click must not navigate on its own');
+      await tester.tap(find.text('Open page'));
       await tester.pump();
       expect(opened, 'a');
     });
