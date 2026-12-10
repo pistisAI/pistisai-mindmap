@@ -1,0 +1,6 @@
+fix(ui): the two numbers on screen both say what they are
+
+The sidebar footer printed the record's SHA256 where a version belongs; it now prints
+vX.Y.Z+B from the generated lib/src/build_info.dart. The top bar printed "built 00:52",
+which is when the graph was built from the record, not the app; it now reads "map built
+00:52" so the two cannot be mistaken for each other.

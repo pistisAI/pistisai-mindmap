@@ -800,9 +800,12 @@ class TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // `generated` is when the graph was built from the record — a property of the
+    // data, not of the app. Labelling it "built" made a reader think it was the
+    // build they were running; the version lives in the sidebar footer.
     final built = generated.isEmpty
         ? ''
-        : 'built ${generated.split('T').last.substring(0, 5)}';
+        : 'map built ${generated.split('T').last.substring(0, 5)}';
     // On a narrow window the bar keeps the wordmark, the switch and the tabs; the
     // build time and the record title step aside instead of overflowing.
     final width = MediaQuery.maybeOf(context)?.size.width ?? 1200;
