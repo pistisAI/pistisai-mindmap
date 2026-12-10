@@ -125,6 +125,23 @@ Markers are comments in the record; they change how the map is drawn, never what
 Dates are never parsed out of prose. If the record does not say `as-of`, the claim has no date and
 nothing is guessed.
 
+## Build and release discipline
+
+- The version in the UI is **generated**: `python3 tool/sync_version.py` writes
+  `lib/src/build_info.dart` from `pubspec.yaml`, and `test/build_info_test.dart` fails when they
+  disagree. Never type a version into a widget. After any version bump, run the script.
+- The release workflow bumps `pubspec.yaml` and runs `sync_version.py` in the same commit. It
+  pushes that commit itself, so a local `master` is behind after every release: `git pull --rebase`.
+- Two numbers can look alike and mean different things: `graph.json.generated` is when the graph
+  was built from the record (`map built HH:MM`), the pubspec version is the app (`vX.Y.Z+B` in the
+  sidebar footer). Label them for what they are; never label a data timestamp "built".
+- **Commit messages go in a file outside the repo** (`/tmp/msg.txt`, `git commit -F`). A message
+  file written inside the tree gets staged by `git add -A` and ships. Never pass a multi-line
+  message through a shell string: the `\n` ends up literal in public history.
+- Verify a UI fix by looking at the render, not at a passing test: run `PORT=8xxx bash
+  tool/screenshots.sh`, then read the region with vision. A widget test proves a widget exists;
+  only the screenshot proves what the corner says.
+
 ## Two ways to read a lens
 
 The Map and People lenses each carry a **Cards | Graph** switch. Cards are for reading one
