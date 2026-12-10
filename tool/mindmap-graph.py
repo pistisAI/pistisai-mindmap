@@ -48,6 +48,17 @@ AGENT = re.compile(r"<!--\s*agent:\s*([^\n>]+?)-->", re.I)
 AGENT_KEEPS = re.compile(r"<!--\s*agent\s+keeps:\s*([^\n>]+?)-->", re.I)
 # `<!-- as-of: 2026-12-08 -->` dates a section; claims inherit it. No prose dates parsed.
 AS_OF = re.compile(r"<!--\s*as-of:\s*(\d{4}-\d{2}-\d{2})\s*-->", re.I)
+# `<!-- type: money -->` directly under a heading makes the section itself an entity.
+TYPE_HEADING = re.compile(r"<!--\s*type:\s*([a-z0-9_]+)\s*-->", re.I)
+# `<!-- entity: lease-mill-street kind=obligation role=evidence -->` names one concept
+# inside a section. `kind` is an entity_types.type id; `role` is meaningful for assets.
+ENTITY = re.compile(r"<!--\s*entity:\s*([^\s>]+)([^>]*?)-->", re.I)
+ATTR = re.compile(r"([a-z_]+)=([^\s>]+)", re.I)
+
+
+def humanize(slug):
+    """`lease-mill-street` -> `Lease Mill Street`: a slug is an id, not a label."""
+    return " ".join(w.capitalize() for w in slug.split("-"))
 
 # A section whose title is about money belongs to the budget tab.
 MONEY_TITLE = re.compile(r"^(?:\d+[A-Z]?\.\s*)?(?:money|finances?|budget|argent|comptes?)\b", re.I)
@@ -142,6 +153,11 @@ def parse(path):
         if am and cur is not None:
             cur["as_of"] = am.group(1)
             continue
+        tm = TYPE_HEADING.match(s)
+        if tm and cur is not None:
+            cur["kind"] = tm.group(1).lower()
+            cur["kind_confidence"] = "stated"
+            continue
         if s.startswith("## "):
             title = re.sub(r"^##\s*", "", s)
             n = title.split(".")[0].strip()
@@ -159,6 +175,21 @@ def parse(path):
                 if s.startswith(f"**{k}:**"):
                     meta[k.lower()] = plain(s.split(":", 1)[1])
             continue
+        em = ENTITY.search(s)
+        if em:
+            attrs = dict(ATTR.findall(em.group(2)))
+            cur.setdefault("entities", []).append({
+                "id": em.group(1),
+                "kind": attrs.get("kind"),
+                "role": attrs.get("role"),
+                "line": i,
+                "profile": cur.get("profile", "personal"),
+            })
+            # the marker rides a claim line or stands alone; the claim (if any)
+            # is what is left once the marker is stripped.
+            s = ENTITY.sub("", s).strip()
+            if not s:
+                continue
         if s.startswith("**Sources:**"):
             cur["sources"] = [{"label": m.group(1), "url": m.group(2)} for m in LINK.finditer(s)]
             continue
@@ -183,9 +214,14 @@ def parse(path):
 
     nodes, edges = [], []
     for sec in sections:
-        nodes.append({"id": sec["id"], "type": "section", "label": sec["title"],
-                      "source": f"{os.path.basename(path)}:{sec['line']}", "as_of": sec.get("as_of"),
-                      "profile": sec.get("profile", "personal")})
+        sec_node = {"id": sec["id"], "type": "section", "label": sec["title"],
+                    "source": f"{os.path.basename(path)}:{sec['line']}", "as_of": sec.get("as_of"),
+                    "profile": sec.get("profile", "personal")}
+        if sec.get("kind"):
+            # `<!-- type: ... -->` under the heading made this section itself an entity.
+            sec_node["kind"] = sec["kind"]
+            sec_node["kind_confidence"] = sec.get("kind_confidence", "stated")
+        nodes.append(sec_node)
         for j, it in enumerate(sec["items"]):
             nid = f"{sec['id']}i{j}"
             nodes.append({"id": nid, "type": "claim", "label": it["text"][:160],
@@ -193,6 +229,19 @@ def parse(path):
                           "as_of": sec.get("as_of"), "depth": it["depth"],
                           "profile": sec.get("profile", "personal")})
             edges.append({"from": nid, "type": "about", "to": sec["id"], "source": f"line {it['line']}"})
+        for e in sec.get("entities", []):
+            node = {"id": e["id"], "type": "entity", "label": humanize(e["id"]),
+                    "source": f"{os.path.basename(path)}:{e['line']}", "as_of": sec.get("as_of"),
+                    "profile": e.get("profile") or sec.get("profile", "personal"),
+                    "section": sec["id"]}
+            if e.get("kind"):
+                node["kind"] = e["kind"]
+                node["kind_confidence"] = "stated"
+            if e.get("kind") == "asset" and e.get("role"):
+                node["role"] = e["role"]
+            nodes.append(node)
+            edges.append({"from": e["id"], "type": "section_of", "to": sec["id"],
+                          "source": f"{os.path.basename(path)}:{e['line']}", "confidence": "stated"})
     return meta, sections, nodes, edges
 
 
@@ -363,12 +412,53 @@ def resolve_vocabulary(md_path):
     raise SystemExit("no vocabulary: types.json missing and tool/types.default.json absent")
 
 
+def validate_kinds(sections, vocabulary, md_path):
+    """A declared kind must be in the resolved vocabulary, or the build stops.
+
+    A silent grey fallback would put a lie on the map — the owner typing a new kind
+    must be told, not shown a dot the palette does not explain.
+    """
+    known = {e["type"] for e in vocabulary.get("entity_types", [])}
+    for sec in sections:
+        declared = [(sec.get("kind"), sec.get("line"))]
+        declared += [(e.get("kind"), e.get("line")) for e in sec.get("entities", [])]
+        for kind, line in declared:
+            if kind and kind not in known:
+                raise SystemExit(
+                    f"unknown kind {kind!r} in {os.path.basename(md_path)}:{line} "
+                    f"(known: {', '.join(sorted(known))})"
+                )
+
+
+def proposals_from(sections, people, md_path):
+    """Every build computes what the record left untyped, with its evidence line.
+
+    Nothing is auto-accepted: a heuristic match (`**Name** — role`) and an entity
+    marker without a `kind` both end up here as `proposed`, and only the owner
+    confirms them.
+    """
+    out = []
+    for rec in people:
+        out.append({"id": rec["id"], "kind": "person", "label": rec["name"],
+                    "evidence": f"{os.path.basename(md_path)}:{rec['line']}",
+                    "status": "proposed"})
+    for sec in sections:
+        for e in sec.get("entities", []):
+            if not e.get("kind"):
+                out.append({"id": e["id"], "kind": None, "label": humanize(e["id"]),
+                            "evidence": f"{os.path.basename(md_path)}:{e['line']}",
+                            "status": "proposed"})
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build graph.json from the mindmap record")
     default_md, default_tx, default_out = paths()
     ap.add_argument("--md", default=default_md, help="the record (markdown)")
     ap.add_argument("--tx", default=default_tx, help="transactions JSON, optional")
     ap.add_argument("--out", default=default_out, help="where to write graph.json (default: beside --md)")
+    ap.add_argument("--propose", action="store_true",
+                    help="print the untyped proposals for --md and write nothing")
     args = ap.parse_args(argv)
 
     md_path, tx_path = args.md, args.tx
@@ -377,21 +467,25 @@ def main(argv=None):
     out_path = args.out or os.path.join(os.path.dirname(os.path.abspath(md_path)), "graph.json")
     md = open(md_path, encoding="utf-8").read()
     meta, sections, nodes, edges = parse(md_path)
+    vocabulary, vocab_meta = resolve_vocabulary(md_path)
+    vocabulary = {**vocabulary, **vocab_meta}
+    validate_kinds(sections, vocabulary, md_path)
     people = people_from(sections, nodes, edges)
     agent = agent_from(md, md_path, sections, nodes, edges)
     subject = subject_from(md, nodes)
+    proposals = proposals_from(sections, people, md_path)
+    if args.propose:
+        print(json.dumps(proposals, indent=2, ensure_ascii=False))
+        return
     for rec in people:
         nodes.append({"id": rec["id"], "type": "person", "label": rec["name"],
+                      "kind": "person", "kind_confidence": "proposed",
                       "detail": rec["role"], "source": f"{os.path.basename(md_path)}:{rec['line']}",
-                      "as_of": None, "profile": rec["profile"], "confidence": "inferred",
+                      "as_of": None, "profile": rec["profile"],
                       "aliases": rec["aliases"]})
     tx = {}
     if tx_path and os.path.exists(tx_path):
         tx = json.load(open(tx_path, encoding="utf-8"))
-    vocabulary = None
-    if os.path.exists(args.md):
-        vocabulary, vocab_meta = resolve_vocabulary(args.md)
-        vocabulary = {**vocabulary, **vocab_meta}
     payload = {
         "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "source": os.path.basename(md_path),
@@ -402,6 +496,7 @@ def main(argv=None):
                       "lens": s.get("lens", "map"),
                       "sources": s.get("sources", [])} for s in sections],
         "people": [{"id": r["id"], "name": r["name"], "aliases": r["aliases"], "role": r["role"],
+                    "kind": "person", "kind_confidence": "proposed",
                     "profile": r["profile"], "line": r["line"], "claim_ids": r["claim_ids"],
                     "sections": r["sections"], "mentions": r.get("mentions", len(r["claim_ids"])),
                     "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen")}
@@ -409,6 +504,7 @@ def main(argv=None):
         "vocabulary": vocabulary,
         "subject": subject,
         "agent": agent,
+        "proposals": proposals,
         "nodes": nodes,
         "edges": edges,
         "budget": {k: tx.get(k) for k in ("first", "last", "count", "tx")} if tx else None,
@@ -417,7 +513,7 @@ def main(argv=None):
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
     print(f"wrote {out_path} · {len(nodes)} nodes · {len(edges)} edges · {len(sections)} sections · "
-          f"{len(people)} people · {os.path.getsize(out_path)//1024} KB")
+          f"{len(people)} people · {len(proposals)} proposals · {os.path.getsize(out_path)//1024} KB")
 
 
 if __name__ == "__main__":

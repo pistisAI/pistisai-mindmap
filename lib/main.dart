@@ -9,6 +9,7 @@ import 'src/open.dart';
 import 'src/record_path.dart';
 import 'src/server/web_server.dart';
 import 'src/cartography_3d.dart';
+import 'src/type_registry.dart';
 import 'src/setup/setup.dart';
 import 'src/url.dart';
 
@@ -166,8 +167,15 @@ class SectionData {
   /// Which lens owns this section: `map` (default), `budget` or `people`. A
   /// money section marked `budget` is drawn by the budget tab, not as a card.
   final String lens;
+
+  /// The entity kind the record declared for this section (`<!-- type: ... -->`),
+  /// or null when the section is a container, not an entity itself.
+  final String? kind;
+
+  /// `stated` when [kind] came from a marker; null when the section is untyped.
+  final String? kindConfidence;
   SectionData(this.n, this.title, this.claims, this.sources,
-      {this.profile = 'personal', this.lens = 'map'});
+      {this.profile = 'personal', this.lens = 'map', this.kind, this.kindConfidence});
 
   String get label {
     final parts = title.split('.');
@@ -202,9 +210,13 @@ class Person {
   final int mentions;
   final String? firstSeen;
   final String? lastSeen;
+
+  /// `proposed` now: a person read out of a `**Name** — role` bullet is a
+  /// reading, not a record, until the owner confirms it.
+  final String confidence;
   Person(this.id, this.name, this.role, this.profile, this.aliases, this.claimIds,
       this.sectionIds, this.line,
-      {this.mentions = 0, this.firstSeen, this.lastSeen});
+      {this.mentions = 0, this.firstSeen, this.lastSeen, this.confidence = 'proposed'});
 
   String get shortRole => role.isEmpty ? 'from the record' : role;
 }
@@ -218,6 +230,32 @@ class CoMention {
   const CoMention(this.a, this.b, this.weight, this.claimIds, this.lastCooccurred);
 
   String? other(String id) => id == a ? b : (id == b ? a : null);
+}
+
+/// One concept the record marked as its own thing (`<!-- entity: ... -->`), with
+/// its declared kind and the section it sits in.
+class EntityNode {
+  final String id;
+  final String kind; // entity_types.type id; '' when the marker left it untyped
+  final String label;
+  final String? role; // asset only: durable | evidence
+  final String profile;
+  final String section; // section id, e.g. 's1'
+  final String? confidence;
+  EntityNode(this.id, this.kind, this.label, this.role, this.profile, this.section,
+      this.confidence);
+}
+
+/// What the builder proposed but nobody confirmed: a typed-or-untyped thing the
+/// record left open, with its evidence line. Listed in the Untyped review, ignored
+/// everywhere else.
+class Proposal {
+  final String id;
+  final String? kind;
+  final String label;
+  final String evidence;
+  final String status;
+  Proposal(this.id, this.kind, this.label, this.evidence, this.status);
 }
 
 /// `<!-- agent: Name -->` plus `<!-- agent keeps: 0, 4 -->`, rendered as a second,
@@ -262,6 +300,14 @@ class GraphData {
   final int subjectMentions;
   bool isDemo = false;
 
+  /// The resolved vocabulary embedded by the builder: entity kinds get hue and
+  /// shape from here, not from the renderer. Null when a hand-written graph has none.
+  final TypeRegistry? typeRegistry;
+
+  /// Marked concepts (`<!-- entity: ... -->`) and the proposals the builder computed.
+  final List<EntityNode> entities;
+  final List<Proposal> proposals;
+
   /// The profiles present in the record, in document order: usually
   /// `personal` and `business`.
   List<String> get profiles {
@@ -283,7 +329,10 @@ class GraphData {
       this.coMentions = const [],
       this.agent,
       this.subject,
-      this.subjectMentions = 0});
+      this.subjectMentions = 0,
+      this.typeRegistry,
+      this.entities = const [],
+      this.proposals = const []});
 
   /// `s2i5` is the sixth claim of the third section: the builder names them by
   /// position, so the id is enough to find both the claim and its section.
@@ -358,6 +407,8 @@ class GraphData {
             .toList(),
         profile: (sd['profile'] ?? 'personal').toString(),
         lens: (sd['lens'] ?? 'map').toString(),
+        kind: sd['kind']?.toString(),
+        kindConfidence: sd['kind_confidence']?.toString(),
       ));
     }
 
@@ -399,6 +450,7 @@ class GraphData {
                 (raw['claim_ids'] as List? ?? const []).length,
             firstSeen: raw['first_seen']?.toString(),
             lastSeen: raw['last_seen']?.toString(),
+            confidence: (raw['kind_confidence'] ?? 'proposed').toString(),
           ),
       ],
       subject: (j['subject'] as Map?)?['name']?.toString(),
@@ -419,6 +471,32 @@ class GraphData {
               [for (final c in (raw['claims'] as List? ?? const [])) c.toString()],
               raw['last_cooccurred']?.toString(),
             ),
+      ],
+      typeRegistry: j['vocabulary'] is Map
+          ? TypeRegistry.fromJson((j['vocabulary'] as Map).cast<String, dynamic>())
+          : null,
+      entities: [
+        for (final n in nodes)
+          if (n['type'] == 'entity')
+            EntityNode(
+              n['id'].toString(),
+              (n['kind'] ?? '').toString(),
+              n['label'].toString(),
+              n['role']?.toString(),
+              (n['profile'] ?? 'personal').toString(),
+              (n['section'] ?? '').toString(),
+              n['kind_confidence']?.toString(),
+            ),
+      ],
+      proposals: [
+        for (final raw in (j['proposals'] as List? ?? const []).cast<Map<String, dynamic>>())
+          Proposal(
+            raw['id'].toString(),
+            raw['kind']?.toString(),
+            raw['label'].toString(),
+            (raw['evidence'] ?? '').toString(),
+            (raw['status'] ?? 'proposed').toString(),
+          ),
       ],
     )..isDemo = demo;
   }
@@ -538,6 +616,8 @@ class _ShellState extends State<Shell> {
       _tab = 2;
     } else if (GraphData.query['tab'] == 'people') {
       _tab = 1;
+    } else if (GraphData.query['tab'] == 'untyped') {
+      _tab = 3;
     }
     final wantProfile = GraphData.query['profile'];
     if (wantProfile != null && wantProfile.isNotEmpty) _profile = wantProfile;
@@ -673,6 +753,7 @@ class _ShellState extends State<Shell> {
                         recordSections: [
                           ...g.inLens('budget').where((s) => s.profile == profile)
                         ]),
+                    UntypedLens(data: g, profile: profile),
                   ],
                 ),
               ),
@@ -798,7 +879,7 @@ class TopBar extends StatelessWidget {
           Flexible(
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Segmented(labels: const ['Map', 'People', 'Budget'], index: tab, onChanged: onTab),
+              child: Segmented(labels: const ['Map', 'People', 'Budget', 'Untyped'], index: tab, onChanged: onTab),
             ),
           ),
           const Spacer(),
@@ -1113,11 +1194,13 @@ class _PeopleGraph extends StatelessWidget {
   final int total;
   final List<CoMention> links;
   final void Function(String) onOpen;
+  final TypeRegistry? registry;
   const _PeopleGraph({
     required this.people,
     required this.total,
     required this.links,
     required this.onOpen,
+    this.registry,
   });
 
   @override
@@ -1138,6 +1221,7 @@ class _PeopleGraph extends StatelessWidget {
       ),
       Expanded(
         child: Cartography(
+          registry: registry,
           nodes: [
             for (final p in people)
               CartoNode(
@@ -1146,6 +1230,7 @@ class _PeopleGraph extends StatelessWidget {
                 sub: p.role.isEmpty ? '${p.mentions}× named' : p.shortRole,
                 weight: p.mentions.toDouble(),
                 kind: 'person',
+                confidence: p.confidence,
               ),
           ],
           edges: [
@@ -1156,7 +1241,7 @@ class _PeopleGraph extends StatelessWidget {
           theme: cartoTheme,
           onOpen: onOpen,
           caption: '',
-          legend: const [('person', 'person')],
+          legend: [(kindLabel(registry, 'person'), 'person')],
           initialSelected: GraphData.query['select'],
           inspector: (node) {
             final p = people.firstWhere((x) => x.id == node.id, orElse: () => people.first);
@@ -1200,6 +1285,16 @@ class _MapGraph extends StatelessWidget {
   const _MapGraph(
       {required this.data, required this.visible, required this.onOpen, required this.onCards});
 
+  int _sectionIndex(String sectionId) =>
+      int.tryParse(sectionId.replaceAll(RegExp(r'\D'), '')) ?? -1;
+
+  /// Marked entities whose declared kind keeps them in the map; an entity the
+  /// record leaves untyped belongs to the Untyped review, not to this drawing.
+  List<EntityNode> get _entities => [
+        for (final e in data.entities)
+          if (e.kind.isNotEmpty && visible.contains(_sectionIndex(e.section))) e
+      ];
+
   List<CartoEdge> get _links {
     final byUrl = <String, List<int>>{};
     for (final i in visible) {
@@ -1228,11 +1323,52 @@ class _MapGraph extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final links = _links;
+    final entities = _entities;
+    final entityById = {for (final e in entities) e.id: e};
+
+    final entityKinds = <String>{
+      for (final i in visible)
+        if (data.sections[i].kind != null && data.sections[i].kind!.isNotEmpty)
+          data.sections[i].kind!,
+      for (final e in entities) e.kind,
+    };
+    final legend = <(String, String)>[('section', 'section')];
+    for (final k in entityKinds) {
+      legend.add((kindLabel(data.typeRegistry, k), k));
+    }
+
+    final nodes = <CartoNode>[
+      for (final i in visible)
+        CartoNode(
+          id: '$i',
+          label: data.sections[i].label,
+          sub: '${data.sections[i].claims.length} claims · §${data.sections[i].n}',
+          weight: data.sections[i].claims.length.toDouble(),
+          kind: data.sections[i].kind ?? 'section',
+          confidence: data.sections[i].kindConfidence,
+        ),
+      for (final e in entities)
+        CartoNode(
+          id: e.id,
+          label: e.label,
+          sub: e.role != null ? '${kindLabel(data.typeRegistry, e.kind)} · ${e.role}' : kindLabel(data.typeRegistry, e.kind),
+          weight: 1,
+          kind: e.kind,
+          confidence: e.confidence,
+        ),
+    ];
+    final edges = <CartoEdge>[
+      ...links,
+      for (final e in entities)
+        CartoEdge(e.id, '${_sectionIndex(e.section)}', weight: 1),
+    ];
+
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
         child: Row(children: [
-          Text('${visible.length} sections · node size = claims', style: ts(11, color: T.faint)),
+          Text('${visible.length} sections${entities.isEmpty ? '' : ' · ${entities.length} entities'} · node size = claims',
+              style: ts(11, color: T.faint)),
           const Spacer(),
           Text(
             links.isEmpty
@@ -1246,39 +1382,53 @@ class _MapGraph extends StatelessWidget {
       ),
       Expanded(
         child: Cartography(
-          nodes: [
-            for (final i in visible)
-              CartoNode(
-                id: '$i',
-                label: data.sections[i].label,
-                sub: '${data.sections[i].claims.length} claims · §${data.sections[i].n}',
-                weight: data.sections[i].claims.length.toDouble(),
-              ),
-          ],
-          edges: links,
+          registry: data.typeRegistry,
+          nodes: nodes,
+          edges: edges,
           theme: cartoTheme,
-          onOpen: (id) => onOpen(int.parse(id)),
+          onOpen: (id) {
+            final i = int.tryParse(id);
+            if (i != null) onOpen(i);
+          },
           caption: '',
-          legend: const [('section', 'section')],
+          legend: legend,
           initialSelected: GraphData.query['select'],
           inspector: (node) {
-            final i = int.parse(node.id);
-            final sec = data.sections[i];
-            final kept = data.agent != null && data.agent!.keepsSection(sec.n);
+            final i = int.tryParse(node.id);
+            if (i != null) {
+              final sec = data.sections[i];
+              final kept = data.agent != null && data.agent!.keepsSection(sec.n);
+              return _NodeInspector(
+                rows: [
+                  ('section', '§${sec.n} · ${sec.lens}'),
+                  ('claims', '${sec.claims.length}'),
+                  ('documents', '${sec.sources.length} cited'),
+                  if (kept) ('kept by', data.agent!.name),
+                ],
+                note: '',
+                confidence: sec.kindConfidence,
+                relations: [
+                  for (final src in sec.sources) (src['label'] ?? 'source', 'cited'),
+                ],
+                actions: [
+                  ('Open section', () => onOpen(i)),
+                  ('Copy link', () => _copy('?section=${sec.n}')),
+                ],
+              );
+            }
+            final e = entityById[node.id]!;
             return _NodeInspector(
               rows: [
-                ('section', '§${sec.n} · ${sec.lens}'),
-                ('claims', '${sec.claims.length}'),
-                ('documents', '${sec.sources.length} cited'),
-                if (kept) ('kept by', data.agent!.name),
+                ('kind', kindLabel(data.typeRegistry, e.kind)),
+                ('in section', '§${data.sectionById(e.section)?.n ?? ''}'),
+                if (e.role != null) ('role', e.role!),
               ],
-              note: '',
-              relations: [
-                for (final src in sec.sources) (src['label'] ?? 'source', 'cited'),
-              ],
+              note: e.label,
+              confidence: e.confidence,
+              relations: const [],
               actions: [
-                ('Open section', () => onOpen(i)),
-                ('Copy link', () => _copy('?section=${sec.n}')),
+                ('Open section', () => onOpen(_sectionIndex(e.section))),
+                ('Copy link', () => _copy('?section=${data.sectionById(e.section)?.n ?? ''}')),
               ],
             );
           },
@@ -1300,11 +1450,16 @@ class _NodeInspector extends StatelessWidget {
   final String note;
   final List<(String, String)> relations;
   final List<(String, VoidCallback)> actions;
+
+  /// The typing confidence, shown as a badge above the rows when the node is
+  /// typed (or proposed). Null for structural nodes the view types itself.
+  final String? confidence;
   const _NodeInspector({
     required this.rows,
     required this.relations,
     required this.actions,
     this.note = '',
+    this.confidence,
   });
 
   @override
@@ -1312,6 +1467,10 @@ class _NodeInspector extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (confidence != null) ...[
+          ConfidenceBadge(confidence: confidence!),
+          const SizedBox(height: 8),
+        ],
         if (note.isNotEmpty) ...[
           Text(note, style: ts(11.5, color: T.muted, height: 1.4)),
           const SizedBox(height: 10),
@@ -2211,6 +2370,7 @@ class _PeopleLensState extends State<PeopleLens> {
                           total: all.length,
                           links: widget.data.coMentions,
                           onOpen: (id) => setState(() => _open = id),
+                          registry: widget.data.typeRegistry,
                         )
                       : _PeopleGrid(
                           people: shown, total: all.length, onOpen: (id) => setState(() => _open = id)))
@@ -2293,6 +2453,75 @@ Widget _chip(String label, bool on, VoidCallback tap) {
         child: Text(label, style: ts(10, weight: on ? 600 : 400, color: on ? T.gold : T.muted)),
       ),
     );
+}
+
+/// The one view that reads proposals: everything the builder computed but nobody
+/// confirmed, each with its evidence line. Every other lens ignores proposals, so
+/// the queue of open questions lives in exactly one place instead of leaking into
+/// the map.
+class UntypedLens extends StatelessWidget {
+  final GraphData data;
+  final String profile;
+  const UntypedLens({super.key, required this.data, required this.profile});
+
+  @override
+  Widget build(BuildContext context) {
+    final props = data.proposals;
+    return Column(children: [
+      LensBar(title: 'Untyped', count: '${props.length} open'),
+      Expanded(
+        child: props.isEmpty
+            ? Center(
+                child: Text('Nothing left untyped in the record',
+                    style: ts(12.5, color: T.muted)),
+              )
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 48),
+                children: [
+                  Text('What the record left open — proposed, never assumed. Confirm a type by '
+                      'editing the record.',
+                      style: ts(10.5, color: T.faint)),
+                  const SizedBox(height: 10),
+                  for (final p in props) _ProposalCard(proposal: p, registry: data.typeRegistry),
+                ],
+              ),
+      ),
+    ]);
+  }
+}
+
+class _ProposalCard extends StatelessWidget {
+  final Proposal proposal;
+  final TypeRegistry? registry;
+  const _ProposalCard({required this.proposal, required this.registry});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = proposal;
+    final kindText = p.kind == null ? 'untyped' : kindLabel(registry, p.kind!);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: T.card,
+        borderRadius: BorderRadius.circular(T.rS),
+        border: Border.all(color: T.goldWarm.withValues(alpha: 0.22)),
+      ),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(p.label, style: ts(13, weight: 600, color: T.ink)),
+            const SizedBox(height: 3),
+            Text(kindText == 'untyped' ? 'untyped' : 'type · $kindText',
+                style: ts(10.5, color: T.faint)),
+            if (p.evidence.isNotEmpty)
+              Text(p.evidence, style: ts(9.5, color: T.faint)),
+          ]),
+        ),
+        ConfidenceBadge(confidence: p.status),
+      ]),
+    );
+  }
 }
 
 /// The people as a cartography: a ring of nodes sized by how often the record names

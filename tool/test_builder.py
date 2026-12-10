@@ -142,6 +142,94 @@ class BuilderTest(unittest.TestCase):
             self.assertNotIn("christopher", (n.get("source") or "").lower())
             self.assertIn("record.md", n["source"])
 
+    def build(self, text, name="record.md"):
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        out = subprocess.run([sys.executable, BUILDER, "--md", path, "--tx", ""],
+                             capture_output=True, text=True)
+        return out, path
+
+    def test_a_marker_produces_a_stated_entity_with_kind_and_section_of(self):
+        text = "# Marked — invented\n\n## 1. Things\n<!-- type: money -->\n\n" \
+               "- The lease, renewed yearly. <!-- entity: lease-mill kind=obligation -->\n"
+        out, path = self.build(text)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        sec = next(n for n in g["nodes"] if n["id"] == "s0")
+        self.assertEqual(sec["type"], "section")
+        self.assertEqual(sec["kind"], "money")
+        self.assertEqual(sec["kind_confidence"], "stated")
+        ent = next(n for n in g["nodes"] if n["id"] == "lease-mill")
+        self.assertEqual(ent["type"], "entity")
+        self.assertEqual(ent["kind"], "obligation")
+        self.assertEqual(ent["kind_confidence"], "stated")
+        self.assertNotIn("role", ent, "role is asset-only; an obligation carries none")
+        links = [e for e in g["edges"] if e["type"] == "section_of" and e["from"] == "lease-mill"]
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0]["to"], "s0")
+        self.assertEqual(links[0]["confidence"], "stated")
+
+    def test_an_asset_marker_carries_its_role(self):
+        text = "## 1. Things\n\n<!-- entity: lease-pdf kind=asset role=evidence -->\n"
+        out, _ = self.build(text)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        ent = next(n for n in g["nodes"] if n["id"] == "lease-pdf")
+        self.assertEqual(ent["kind"], "asset")
+        self.assertEqual(ent["role"], "evidence")
+
+    def test_a_heuristic_match_is_proposed_never_stated(self):
+        nadia = next(n for n in self.g["nodes"] if n["id"] == "p0")
+        self.assertEqual(nadia["kind"], "person")
+        self.assertEqual(nadia["kind_confidence"], "proposed")
+        self.assertNotIn("confidence", nadia, "silent 'inferred' is gone")
+        proposal = next(p for p in self.g["proposals"] if p["id"] == "p0")
+        self.assertEqual(proposal["status"], "proposed")
+        self.assertEqual(proposal["kind"], "person")
+        self.assertTrue(proposal["evidence"].startswith("record.md:"))
+
+    def test_propose_prints_without_writing(self):
+        d = os.path.join(self.dir, "propose")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "record.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(RECORD)
+        out = subprocess.run([sys.executable, BUILDER, "--md", path, "--propose"],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("Nadia Okonkwo", out.stdout)
+        self.assertIn("proposed", out.stdout)
+        self.assertFalse(os.path.exists(os.path.join(d, "graph.json")),
+                         "--propose must print, not write")
+
+    def test_an_unknown_kind_fails_the_build_naming_kind_and_file(self):
+        d = os.path.join(self.dir, "badkind")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "odd.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("## 1. Things\n<!-- type: sprocket -->\n\n- a line\n")
+        out = subprocess.run([sys.executable, BUILDER, "--md", path],
+                             capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("sprocket", out.stderr)
+        self.assertIn("odd.md", out.stderr)
+        self.assertFalse(os.path.exists(os.path.join(d, "graph.json")))
+
+    def test_every_marker_kind_must_be_known(self):
+        d = os.path.join(self.dir, "badkind2")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "odd2.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("## 1. Things\n\n<!-- entity: widget kind=gadget -->\n")
+        out = subprocess.run([sys.executable, BUILDER, "--md", path],
+                             capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("gadget", out.stderr)
+        self.assertIn("odd2.md", out.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

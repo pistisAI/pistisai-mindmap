@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import 'type_registry.dart';
+
 /// A node in the cartography: the thing itself, what it is, and how heavy it is.
 class CartoNode {
   final String id;
@@ -10,12 +12,17 @@ class CartoNode {
   final String sub;
   final double weight;
   final String kind;
+
+  /// `stated`, `proposed` or `confirmed` when the type carries a confidence; null
+  /// for structural nodes whose look is set by the view, not by a typing decision.
+  final String? confidence;
   const CartoNode({
     required this.id,
     required this.label,
     this.sub = '',
     this.weight = 0,
     this.kind = 'section',
+    this.confidence,
   });
 }
 
@@ -39,11 +46,62 @@ class CartoPoint {
   int get hashCode => Object.hash(x, y, z);
 }
 
-Color cartoKindColor(String kind) => switch (kind) {
-      'person' => const Color(0xFFE8C36A),
-      'agent' => const Color(0xFF4FD1C5),
-      _ => const Color(0xFF7FB0F0),
+/// The visual for a node's kind: the vocabulary's hue+shape for entity kinds, and
+/// a fixed structural look for the view's own tokens (`section`, `agent`, `claim`),
+/// so the section the map is made of keeps its familiar blue circle. An unknown
+/// kind is an explicit grey `untyped`, never a guessed palette colour.
+TypeVisual kindVisual(String kind, TypeRegistry? registry) {
+  final v = registry?.entityVisual(kind);
+  if (v != null) return v;
+  switch (kind) {
+    case 'person':
+      return const TypeVisual(color: Color(0xFFE8C36A), shape: 'circle', label: 'Person');
+    case 'agent':
+      return const TypeVisual(color: Color(0xFF4FD1C5), shape: 'circle', label: 'Agent');
+    case 'section':
+      return const TypeVisual(color: Color(0xFF7FB0F0), shape: 'circle', label: 'Section');
+    case 'claim':
+      return const TypeVisual(color: Color(0xFF7FB0F0), shape: 'circle', label: 'Claim');
+    case 'other':
+      return const TypeVisual(color: Color(0xFF9A9A9A), shape: 'circle', label: 'Other');
+    default:
+      return const TypeVisual(color: Color(0xFF8C8F94), shape: 'circle', label: 'Untyped');
+  }
+}
+
+Path _polygon(Offset c, double r, int sides, [double rot = -math.pi / 2]) {
+  final pts = <Offset>[];
+  for (var i = 0; i < sides; i++) {
+    final a = rot + 2 * math.pi * i / sides;
+    pts.add(c + Offset(math.cos(a) * r, math.sin(a) * r));
+  }
+  return Path()..addPolygon(pts, true);
+}
+
+/// The shape named by the vocabulary, as a path; `circle` is the default and the
+/// fallback for anything the registry does not name a polygonal shape for.
+Path nodeShapePath(String shape, Offset c, double r) => switch (shape) {
+      'square' => Path()..addRect(Rect.fromCenter(center: c, width: r * 1.7, height: r * 1.7)),
+      'diamond' => _polygon(c, r, 4),
+      'triangle' => _polygon(c, r, 3),
+      'pentagon' => _polygon(c, r, 5),
+      'hexagon' => _polygon(c, r, 6),
+      _ => Path()..addOval(Rect.fromCircle(center: c, radius: r)),
     };
+
+/// A dashed stroke has no built-in paint in Flutter: slice the path into short
+/// segments and draw each — the "still being proposed" cue on an unconfirmed type.
+void drawDashedPath(Canvas canvas, Path path, Paint paint,
+    {double dash = 4.0, double gap = 3.0}) {
+  for (final metric in path.computeMetrics()) {
+    var d = 0.0;
+    while (d < metric.length) {
+      final end = math.min(d + dash, metric.length);
+      canvas.drawPath(metric.extractPath(d, end), paint);
+      d = end + gap;
+    }
+  }
+}
 
 class CartoTheme {
   final Color bg, card, gold, ink, body, faint, muted, line;
@@ -165,6 +223,10 @@ class Cartography extends StatefulWidget {
   final String? initialSelected;
   final void Function(String id) onOpen;
 
+  /// The resolved vocabulary: entity kinds get their hue and shape from here, and
+  /// the legend swatches use it too. Null keeps the structural fallback look.
+  final TypeRegistry? registry;
+
   /// The drawing turns slowly on its own so a still frame still shows it is a solid.
   /// Tests switch it off: a repeating animation never lets a pump settle.
   final bool autoRotate;
@@ -180,6 +242,7 @@ class Cartography extends StatefulWidget {
     this.legend = const [],
     this.inspector,
     this.initialSelected,
+    this.registry,
     this.autoRotate = true,
   });
 
@@ -298,6 +361,7 @@ class _CartographyState extends State<Cartography> with SingleTickerProviderStat
                         zoom: _zoom,
                         focus: _selected ?? _hover,
                         theme: t,
+                        registry: widget.registry,
                       ),
                       size: size,
                     ),
@@ -317,9 +381,10 @@ class _CartographyState extends State<Cartography> with SingleTickerProviderStat
                       width: 8,
                       height: 8,
                       decoration: BoxDecoration(
-                        color: cartoKindColor(kind).withValues(alpha: 0.25),
+                        color: kindVisual(kind, widget.registry).color.withValues(alpha: 0.25),
                         shape: BoxShape.circle,
-                        border: Border.all(color: cartoKindColor(kind), width: 1.2),
+                        border: Border.all(
+                            color: kindVisual(kind, widget.registry).color, width: 1.2),
                       ),
                     ),
                     const SizedBox(width: 5),
@@ -375,7 +440,8 @@ class _CartographyState extends State<Cartography> with SingleTickerProviderStat
       margin: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: t.card,
-        border: Border.all(color: cartoKindColor(node.kind).withValues(alpha: 0.55)),
+        border: Border.all(
+            color: kindVisual(node.kind, widget.registry).color.withValues(alpha: 0.55)),
         borderRadius: BorderRadius.circular(6),
       ),
       child: SingleChildScrollView(
@@ -416,6 +482,29 @@ class _CartographyState extends State<Cartography> with SingleTickerProviderStat
   }
 }
 
+/// The typing confidence as a small pill: `proposed` is dashed, `stated` and
+/// `confirmed` are solid — the same cue the node outline carries, readable as text
+/// (and as a widget the tests can find) rather than only as a paint effect.
+class ConfidenceBadge extends StatelessWidget {
+  final String confidence;
+  const ConfidenceBadge({super.key, required this.confidence});
+
+  @override
+  Widget build(BuildContext context) {
+    final proposed = confidence == 'proposed';
+    final colour = proposed ? const Color(0xFFD4A017) : const Color(0xFFB8A88A);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: colour.withValues(alpha: 0.6), width: 1),
+      ),
+      child: Text(confidence,
+          style: TextStyle(fontSize: 9, color: colour, fontWeight: FontWeight.w600)),
+    );
+  }
+}
+
 class _HoverCard extends StatelessWidget {
   final CartoNode node;
   final CartoTheme theme;
@@ -432,7 +521,13 @@ class _HoverCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(5),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(node.label, style: t.text(12.5, weight: FontWeight.w600, color: t.ink)),
+        Row(children: [
+          Expanded(
+            child: Text(node.label,
+                style: t.text(12.5, weight: FontWeight.w600, color: t.ink)),
+          ),
+          if (node.confidence != null) ConfidenceBadge(confidence: node.confidence!),
+        ]),
         if (node.sub.isNotEmpty) ...[
           const SizedBox(height: 2),
           Text(node.sub, style: t.text(10.5, color: t.muted)),
@@ -449,6 +544,7 @@ class _Carto3Painter extends CustomPainter {
   final double yaw, pitch, zoom;
   final String? focus;
   final CartoTheme theme;
+  final TypeRegistry? registry;
 
   _Carto3Painter({
     required this.nodes,
@@ -459,6 +555,7 @@ class _Carto3Painter extends CustomPainter {
     required this.zoom,
     required this.focus,
     required this.theme,
+    this.registry,
   });
 
   Offset _at(String id, Size size) =>
@@ -502,26 +599,33 @@ class _Carto3Painter extends CustomPainter {
       final at = _at(nd.id, size);
       final depth = _depth(nd.id);
       final near = (cartoCamera / (depth + cartoCamera)).clamp(0.55, 1.7);
-      final colour = cartoKindColor(nd.kind);
+      final visual = kindVisual(nd.kind, registry);
+      final colour = visual.color;
       final dim = involved != null && !involved.contains(nd.id);
       final isFocus = nd.id == focus;
+      final proposed = nd.confidence == 'proposed';
       final r = (6.5 + 3.2 * math.sqrt(nd.weight)) *
           near *
           (size.shortestSide / 620).clamp(0.7, 1.5);
 
-      canvas.drawCircle(at, r + 5,
+      // Hue + shape together: the node is drawn as the shape its type names.
+      final shape = nodeShapePath(visual.shape, at, r);
+      final halo = nodeShapePath(visual.shape, at, r + 5);
+      canvas.drawPath(halo,
           Paint()..color = colour.withValues(alpha: dim ? 0.03 : (isFocus ? 0.20 : 0.07)));
       final lit = dim ? 0.08 : (0.10 + 0.14 * near / 1.7);
-      canvas.drawCircle(at, r, Paint()..color = Color.alphaBlend(colour.withValues(alpha: lit), t.bg));
-      canvas.drawCircle(
-        at,
-        r,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = isFocus ? 2.0 : 1.1
-          ..color = colour.withValues(
-              alpha: dim ? 0.3 : (isFocus ? 1 : (0.45 + 0.4 * near / 1.7))),
-      );
+      canvas.drawPath(
+          shape, Paint()..color = Color.alphaBlend(colour.withValues(alpha: lit), t.bg));
+      final stroke = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = isFocus ? 2.0 : 1.1
+        ..color = colour.withValues(
+            alpha: dim ? 0.3 : (isFocus ? 1 : (0.45 + 0.4 * near / 1.7)));
+      if (proposed) {
+        drawDashedPath(canvas, shape, stroke);
+      } else {
+        canvas.drawPath(shape, stroke);
+      }
 
       if (isFocus || nodes.length <= 14 || depth < -0.05) {
         final label = TextPainter(
@@ -541,6 +645,22 @@ class _Carto3Painter extends CustomPainter {
         );
         canvas.drawRRect(pill, Paint()..color = t.bg.withValues(alpha: 0.72));
         label.paint(canvas, at + Offset(-label.width / 2, r + 5));
+
+        // A proposed type wears its state under its name, small and dashed-coded.
+        if (proposed) {
+          final badge = TextPainter(
+            text: TextSpan(
+                text: 'proposed', style: t.text((9 * near).clamp(7.5, 10.0), color: t.gold)),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          final bpill = RRect.fromRectAndRadius(
+            Rect.fromLTWH(at.dx - badge.width / 2 - 3, at.dy + r + 4 + label.height + 3,
+                badge.width + 6, badge.height + 2),
+            const Radius.circular(3),
+          );
+          canvas.drawRRect(bpill, Paint()..color = t.bg.withValues(alpha: 0.72));
+          badge.paint(canvas, at + Offset(-badge.width / 2, r + 5 + label.height + 4));
+        }
       }
     }
   }
@@ -552,5 +672,6 @@ class _Carto3Painter extends CustomPainter {
       old.zoom != zoom ||
       old.focus != focus ||
       old.pos != pos ||
+      old.registry != registry ||
       old.nodes != nodes;
 }
