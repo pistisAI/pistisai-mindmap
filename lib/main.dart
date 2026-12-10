@@ -255,6 +255,11 @@ class GraphData {
   /// The reader the record names as the one holding parts of it, and which sections
   /// those are. Null when the record never says — the app must not assume a keeper.
   final AgentLine? agent;
+
+  /// Whose record this is — the person the map is about. Drawn first in People, because
+  /// a reader looks for themselves before anyone else.
+  final String? subject;
+  final int subjectMentions;
   bool isDemo = false;
 
   /// The profiles present in the record, in document order: usually
@@ -274,7 +279,11 @@ class GraphData {
       [for (final s in sections) if (s.lens == lens) s];
 
   GraphData(this.generated, this.sourceSha, this.meta, this.sections, this.tx, this.claimCount,
-      {this.people = const [], this.coMentions = const [], this.agent});
+      {this.people = const [],
+      this.coMentions = const [],
+      this.agent,
+      this.subject,
+      this.subjectMentions = 0});
 
   /// `s2i5` is the sixth claim of the third section: the builder names them by
   /// position, so the id is enough to find both the claim and its section.
@@ -392,6 +401,8 @@ class GraphData {
             lastSeen: raw['last_seen']?.toString(),
           ),
       ],
+      subject: (j['subject'] as Map?)?['name']?.toString(),
+      subjectMentions: ((j['subject'] as Map?)?['mentions'] as num?)?.toInt() ?? 0,
       agent: j['agent'] is Map
           ? AgentLine(
               (j['agent']['name'] ?? '').toString(),
@@ -1014,24 +1025,39 @@ class _MapLensState extends State<MapLens> {
                   ? 3
                   : (constraints.maxWidth > 780 ? 2 : 1);
               if (_graph) {
-                return _MapGraph(
+                return Column(children: [
+                  LensBar(
+                    title: 'Map',
+                    count: '${visible.length} sections',
+                    right: viewChips(
+                        cards: false,
+                        onCards: () => setState(() => _graph = false),
+                        onGraph: () {}),
+                  ),
+                  Expanded(
+                    child: _MapGraph(
                   data: widget.data,
                   visible: visible,
-                  onOpen: _open,
-                  onCards: () => setState(() => _graph = false),
-                );
+                      onOpen: _open,
+                      onCards: () => setState(() => _graph = false),
+                    ),
+                  ),
+                ]);
               }
-              return ListView(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 48),
-                children: [
-                  Row(children: [
-                    Text('${visible.length} sections', style: ts(11, color: T.faint)),
-                    const Spacer(),
-                    viewChips(cards: true, onCards: () => setState(() => _graph = false),
-                        onGraph: () => setState(() => _graph = true)),
-                  ]),
-                  const SizedBox(height: 10),
-                  _Masonry(
+              return Column(children: [
+                LensBar(
+                  title: 'Map',
+                  count: '${visible.length} sections',
+                  right: viewChips(
+                      cards: true,
+                      onCards: () {},
+                      onGraph: () => setState(() => _graph = true)),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 48),
+                    children: [
+                      _Masonry(
                     columns: cols,
                     gap: 12,
                     children: [
@@ -1045,13 +1071,15 @@ class _MapLensState extends State<MapLens> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  Text(
-                    'A view over records, never the register. Every claim carries the line it came from.',
-                    style: ts(10.5, color: T.faint),
+                      const SizedBox(height: 14),
+                      Text(
+                        'A view over records, never the register. Every claim carries the line it came from.',
+                        style: ts(10.5, color: T.faint),
+                      ),
+                    ],
                   ),
-                ],
-              );
+                ),
+              ]);
             },
           ),
         ),
@@ -2040,6 +2068,18 @@ class _PeopleLensState extends State<PeopleLens> {
   }
 
   List<Person> get _people => [
+        if (widget.data.subject != null)
+          Person(
+            'me',
+            widget.data.subject!,
+            "the record's subject",
+            'personal',
+            const [],
+            const [],
+            const [],
+            0,
+            mentions: widget.data.subjectMentions,
+          ),
         for (final p in widget.data.people)
           if (p.profile == widget.profile) p
       ];
@@ -2097,11 +2137,6 @@ class _PeopleLensState extends State<PeopleLens> {
                   Text('${shown.length} of ${all.length}', style: ts(9.5, color: T.gold)),
                 ]),
                 const SizedBox(height: 7),
-                viewChips(
-                  cards: !_graph,
-                  onCards: () => setState(() => _graph = false),
-                  onGraph: () => setState(() => _graph = true),
-                ),
                 const SizedBox(height: 6),
                 Expanded(
                   child: ListView.builder(
@@ -2140,7 +2175,25 @@ class _PeopleLensState extends State<PeopleLens> {
         ),
         Container(width: 1, color: T.line),
         Expanded(
-          child: selected == null
+          child: Column(children: [
+            LensBar(
+              title: 'People',
+              count: '${all.length} ${all.length == 1 ? 'person' : 'people'}',
+              right: viewChips(
+                cards: !_graph,
+                onCards: () => setState(() {
+                  _graph = false;
+                  _open = null;
+                }),
+                onGraph: () => setState(() {
+                  _graph = true;
+                  _open = null;
+                }),
+              ),
+              onBack: selected == null ? null : () => setState(() => _open = null),
+            ),
+            Expanded(
+              child: selected == null
               ? (all.isEmpty
                   ? Center(
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2161,14 +2214,59 @@ class _PeopleLensState extends State<PeopleLens> {
                         )
                       : _PeopleGrid(
                           people: shown, total: all.length, onOpen: (id) => setState(() => _open = id)))
-              : _PersonPage(
+              : selected.id == 'me'
+                  ? _SelfPage(data: widget.data)
+                  : _PersonPage(
                   data: widget.data,
                   person: selected,
                   onBack: () => setState(() => _open = null),
                   onOpen: (id) => setState(() => _open = id),
                 ),
+            ),
+          ]),
         ),
       ],
+    );
+  }
+}
+
+/// The lens bar: one band at the top of the content column in every lens. Left: what you
+/// are looking at and how much of it. Right: the way to see it, when there is more than one.
+/// It is the same height and the same edges everywhere, so the eye learns one place.
+class LensBar extends StatelessWidget {
+  final String title;
+  final String count;
+  final Widget? right;
+  final VoidCallback? onBack;
+  const LensBar({super.key, required this.title, this.count = '', this.right, this.onBack});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: T.line)),
+      ),
+      child: Row(children: [
+        if (onBack != null) ...[
+          InkWell(
+            onTap: onBack,
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.only(right: 10, top: 4, bottom: 4),
+              child: Text('←', style: ts(14, color: T.muted)),
+            ),
+          ),
+        ],
+        Text(title, style: ts(12.5, weight: 600, color: T.ink)),
+        if (count.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          Text(count, style: ts(11, color: T.faint)),
+        ],
+        const Spacer(),
+        ?right,
+      ]),
     );
   }
 }
@@ -2250,6 +2348,49 @@ class _PeopleGrid extends StatelessWidget {
         ],
       );
     });
+  }
+}
+
+/// The subject's own page: the record is about them, so instead of claims that name
+/// them it lists what the record covers — every section, and how much sits in it.
+class _SelfPage extends StatelessWidget {
+  final GraphData data;
+  const _SelfPage({required this.data});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 48),
+      children: [
+        Text(data.subject ?? 'This record', style: ts(19, weight: 600, color: T.ink)),
+        const SizedBox(height: 4),
+        Text(
+            "the record's subject · ${data.sections.length} sections, "
+            '${data.claimCount} claims${data.subjectMentions == 0 ? '' : ' · named ${data.subjectMentions} times'}',
+            style: ts(11.5, color: T.muted)),
+        const SizedBox(height: 14),
+        for (final sec in data.sections)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+              decoration: BoxDecoration(
+                color: T.card,
+                border: Border.all(color: T.line),
+                borderRadius: BorderRadius.circular(T.rS),
+              ),
+              child: Row(children: [
+                Expanded(child: Text(sec.label, style: ts(12.5, color: T.ink))),
+                Text('${sec.claims.length} ${sec.claims.length == 1 ? 'claim' : 'claims'}',
+                    style: ts(10, color: T.faint)),
+              ]),
+            ),
+          ),
+        const SizedBox(height: 8),
+        Text('Everyone else the record introduces is in the list on the left.',
+            style: ts(10.5, color: T.faint)),
+      ],
+    );
   }
 }
 
@@ -2522,7 +2663,13 @@ class _BudgetLensState extends State<BudgetLens> {
                 _LargestPanel(rows: largest.take(8).toList()),
               ]);
 
-        return ListView(
+        return Column(children: [
+          LensBar(
+            title: 'Budget',
+            count: '${rows.length} ${rows.length == 1 ? 'transaction' : 'transactions'}',
+          ),
+          Expanded(
+            child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 48),
           children: [
             _KpiStrip(
@@ -2595,7 +2742,9 @@ class _BudgetLensState extends State<BudgetLens> {
                 child: Text('${rows.length} rows', style: ts(10.5, color: T.faint)),
               ),
           ],
-        );
+            ),
+          ),
+        ]);
       },
     );
   }
