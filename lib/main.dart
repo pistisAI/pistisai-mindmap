@@ -8,6 +8,7 @@ import 'src/fetch.dart';
 import 'src/open.dart';
 import 'src/record_path.dart';
 import 'src/server/web_server.dart';
+import 'src/build_info.dart';
 import 'src/cartography_3d.dart';
 import 'src/type_registry.dart';
 import 'src/setup/setup.dart';
@@ -1699,8 +1700,13 @@ class Sidebar extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
-            child: Text(data.sourceSha.isEmpty ? '' : data.sourceSha,
-                style: ts(9.5, color: T.faint, track: 0.3)),
+            // the build that is running, not a hash of the record: the hash told
+            // nobody which version of the app they were looking at
+            child: Tooltip(
+              message: 'record $appVersion+$appBuild',
+              child: Text('v$appVersion+$appBuild',
+                  style: ts(9.5, color: T.faint, track: 0.3)),
+            ),
           ),
         ],
       ),
