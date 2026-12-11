@@ -41,8 +41,9 @@ def chrome_path():
     raise SystemExit("no chromium/chrome found")
 
 
-def launch(profile_dir):
+def launch(profile_dir, log_path):
     port = 9222
+    log = open(log_path, "wb")
     proc = subprocess.Popen(
         [
             chrome_path(),
@@ -50,6 +51,13 @@ def launch(profile_dir):
             "--disable-gpu",
             "--no-sandbox",
             "--hide-scrollbars",
+            # A CI runner boots a bare profile: first-run and background traffic
+            # can hold the debugging port shut for longer than a warm desktop.
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-dev-shm-usage",
+            "--disable-extensions",
+            "--disable-background-networking",
             "--force-device-scale-factor=1",
             "--disable-lcd-text",
             "--force-color-profile=srgb",
@@ -60,16 +68,22 @@ def launch(profile_dir):
             "about:blank",
         ],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=log,
     )
-    for _ in range(100):
+    for _ in range(300):  # up to 30s: cold profiles are slow, CI ones slower
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1):
                 return proc, port
         except Exception:
             time.sleep(0.1)
     proc.kill()
-    raise SystemExit("chrome did not open a debugging port")
+    log.close()
+    tail = ""
+    try:
+        tail = Path(log_path).read_text(errors="replace").strip()[-600:]
+    except OSError:
+        pass
+    raise SystemExit(f"chrome did not open a debugging port\n{tail}")
 
 
 async def cdp(ws, msg_id, method, params=None):
@@ -121,7 +135,7 @@ def main(argv):
     height = int(argv[3]) if len(argv) == 4 else 950
     global PORT
     with tempfile.TemporaryDirectory() as profile:
-        proc, PORT = launch(profile)
+        proc, PORT = launch(profile, f"{profile}.chrome.log")
         try:
             asyncio.run(capture(url, out_path, height))
         finally:
