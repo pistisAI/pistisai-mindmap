@@ -168,8 +168,15 @@ void main() {
 
   testWidgets('with no record it says so, and offers the demo explicitly', (tester) async {
     var demos = 0;
+    var setups = 0;
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: Center(child: NoRecordView(onDemo: () => demos++)))),
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: NoRecordView(onDemo: () => demos++, onSetup: () => setups++),
+          ),
+        ),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -178,6 +185,10 @@ void main() {
     expect(find.textContaining('Nothing is invented'), findsOneWidget);
     expect(find.text('Northwind Repair'), findsNothing,
         reason: 'the empty state never shows the invented record');
+
+    await tester.tap(find.text('Set up this app'));
+    await tester.pumpAndSettle();
+    expect(setups, 1, reason: 'a person with no record is offered setup, not instructions to copy a file');
 
     await tester.tap(find.text('Show the demo record'));
     await tester.pumpAndSettle();

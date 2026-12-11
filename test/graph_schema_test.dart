@@ -55,7 +55,10 @@ void main() {
     expect(err.toString(), contains(GraphData.knownSchema));
   });
 
-  test('a graph with no schema field is refused as well', () async {
+  test('a graph with no schema field is a legacy record and still loads', () async {
+    // Records built before the stamp existed have no `schema` key. Refusing them
+    // made every already-built map look like an empty folder; they load, and the
+    // data says which era it came from.
     final path = '${tmp.path}/graph.json';
     File(path).writeAsStringSync(
       '{"generated":"2026-12-10T00:00:00-05:00",'
@@ -63,13 +66,8 @@ void main() {
       '"meta":{},"_pad":"${'x' * 240}",'
       '"sections":[],"nodes":[],"edges":[]}',
     );
-    Object? thrown;
-    try {
-      await GraphData.load(record: Uri.file(path));
-    } catch (e) {
-      thrown = e;
-    }
-    expect(thrown, isA<UnknownGraphSchema>());
-    expect((thrown! as UnknownGraphSchema).found, isNull);
+    final data = await GraphData.load(record: Uri.file(path));
+    expect(data.schema, isNull, reason: 'a legacy record reports no schema');
+    expect(data.sections, isEmpty, reason: 'the legacy record loads and is not refused');
   });
 }
