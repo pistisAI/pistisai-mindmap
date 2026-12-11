@@ -472,8 +472,12 @@ class GraphData {
       demo = true;
     }
     final j = jsonDecode(raw) as Map<String, dynamic>;
+    // A record built before the schema stamp exists is a legacy record, not a
+    // wrong one: refusing it made every already-built map stop opening, which
+    // looks exactly like a missing record. Only a schema that is present and
+    // unknown is a refusal — that is a claim this build cannot honour.
     final foundSchema = j['schema']?.toString();
-    if (foundSchema != knownSchema) {
+    if (foundSchema != null && foundSchema != knownSchema) {
       throw UnknownGraphSchema(found: foundSchema, expected: knownSchema);
     }
     final nodes = (j['nodes'] as List).cast<Map<String, dynamic>>();
@@ -861,12 +865,16 @@ class _ShellState extends State<Shell> {
           return Scaffold(
             body: Center(
               child: snap.hasError
-                  ? NoRecordView(onDemo: () {
-                      setState(() {
-                        _forceDemo = true;
-                        _future = GraphData.load(forceDemo: true);
-                      });
-                    })
+                  ? NoRecordView(
+                      reason: snap.error is NoRecordFound ? null : '${snap.error}',
+                      onSetup: () => setState(() => _needSetup = true),
+                      onDemo: () {
+                        setState(() {
+                          _forceDemo = true;
+                          _future = GraphData.load(forceDemo: true);
+                        });
+                      },
+                    )
                   : const SizedBox(
                       width: 18,
                       height: 18,
@@ -4349,7 +4357,17 @@ class MonthBars extends CustomPainter {
 /// instead of drawing the invented record as if it were the owner's.
 class NoRecordView extends StatelessWidget {
   final VoidCallback onDemo;
-  const NoRecordView({super.key, required this.onDemo});
+  final VoidCallback onSetup;
+
+  /// Set when the record exists but this build could not read it. Without it
+  /// every failure looked like an empty folder, which is a lie about the file.
+  final String? reason;
+  const NoRecordView({
+    super.key,
+    required this.onDemo,
+    required this.onSetup,
+    this.reason,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -4360,20 +4378,28 @@ class NoRecordView extends StatelessWidget {
         children: [
           const Icon(Icons.description_outlined, size: 26, color: T.muted),
           const SizedBox(height: 12),
-          Text('No record yet', style: ts(16, weight: 600, color: T.ink)),
+          Text(reason == null ? 'No record yet' : 'This record cannot be read',
+              style: ts(16, weight: 600, color: T.ink)),
           const SizedBox(height: 8),
           Text(
-            'Mindmap draws a record that already exists on this machine. Put graph.json beside '
-            'the app — the file the host writes — and reload. Nothing is invented or fetched '
-            'from elsewhere.',
+            reason ??
+                'Mindmap draws a record that already exists on this machine. Put graph.json '
+                    'beside the app — the file the host writes — and reload. Nothing is '
+                    'invented or fetched from elsewhere.',
             textAlign: TextAlign.center,
             style: ts(12.5, color: T.muted),
           ),
           const SizedBox(height: 14),
-          TextButton(
-            onPressed: onDemo,
-            child: Text('Show the demo record', style: ts(12.5, color: T.gold)),
-          ),
+          Wrap(alignment: WrapAlignment.center, spacing: 10, children: [
+            FilledButton(
+              onPressed: onSetup,
+              child: Text('Set up this app', style: ts(12.5)),
+            ),
+            TextButton(
+              onPressed: onDemo,
+              child: Text('Show the demo record', style: ts(12.5, color: T.gold)),
+            ),
+          ]),
         ],
       ),
     );

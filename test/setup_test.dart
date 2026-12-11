@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pistisai_mindmap/src/build_info.dart';
 import 'package:pistisai_mindmap/src/setup/setup.dart';
 
 // The first-run wizard configures the skill, not the app: it puts the skill and the
@@ -21,12 +22,22 @@ void main() {
 
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  test('first run is reported until setup has been stored', () {
-    expect(setupNeeded(settings), isTrue);
+  test('the wizard runs until setup is stored for this version', () {
+    expect(setupNeeded(settings), isTrue, reason: 'no settings file');
+
     File(settings)
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('{}');
-    expect(setupNeeded(settings), isFalse);
+    expect(setupNeeded(settings), isTrue,
+        reason: 'a file without a version is an answer to no known question');
+
+    File(settings).writeAsStringSync('{"setupVersion": "0.0.1-old"}');
+    expect(setupNeeded(settings), isTrue,
+        reason: 'a build that changed may carry steps this person never saw');
+
+    File(settings).writeAsStringSync('{"setupVersion": "$appVersion"}');
+    expect(setupNeeded(settings), isFalse,
+        reason: 'set up for the running build: do not ask again');
   });
 
   test('setup installs the skill and builders, creates the record dir, writes settings',

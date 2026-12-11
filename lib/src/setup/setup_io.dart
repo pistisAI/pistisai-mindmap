@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../build_info.dart';
+
 /// Where the app remembers its first-run answers. Kept beside the app's own config,
 /// not inside the record: this is a setting, not a fact about the owner.
 String settingsPath() {
@@ -37,8 +39,27 @@ class SetupResult {
   const SetupResult(this.ok, this.done, {this.error});
 }
 
-bool setupNeeded([String? settingsFile]) =>
-    !File(settingsFile ?? settingsPath()).existsSync();
+/// The wizard runs when there is no settings file, and again whenever the app
+/// is a different version than the one that was set up: a new build can carry
+/// steps the person has never been asked about, and the old answers are not an
+/// answer to a question that did not exist. The stored version is the only
+/// trace of that, so it is written by [applySetup] and compared here.
+bool setupNeeded([String? settingsFile]) {
+  final file = File(settingsFile ?? settingsPath());
+  if (!file.existsSync()) return true;
+  final done = _readSetupVersion(file);
+  return done != appVersion;
+}
+
+String? _readSetupVersion(File file) {
+  try {
+    final raw = jsonDecode(file.readAsStringSync());
+    if (raw is Map) return raw['setupVersion']?.toString();
+  } catch (_) {
+    // An unreadable settings file is a settings file this version cannot trust.
+  }
+  return null;
+}
 
 Map<String, dynamic> readSettings() {
   try {
@@ -56,12 +77,21 @@ SetupPlan defaultPlan() {
   final record = env['PISTISAI_MINDMAP_DATA'] ??
       [home, '.hermes', 'share', 'map'].join(Platform.pathSeparator);
   final harness = env['HERMES_HOME'] ?? [home, '.hermes'].join(Platform.pathSeparator);
+  // A wizard that reopens because the build changed must not ask the same
+  // questions from scratch: it starts from what was answered last time.
+  final saved = readSettings();
+  String pick(String key, String fallback) =>
+      saved[key] is String && (saved[key] as String).isNotEmpty
+          ? saved[key] as String
+          : fallback;
+  bool flag(String key, bool fallback) =>
+      saved[key] is bool ? saved[key] as bool : fallback;
   return SetupPlan(
-    recordDir: record,
-    harnessDir: harness,
-    installSkill: true,
-    rebuildOnOpen: true,
-    serveLan: false,
+    recordDir: pick('record', record),
+    harnessDir: pick('harness', harness),
+    installSkill: flag('installSkill', true),
+    rebuildOnOpen: flag('rebuildOnOpen', true),
+    serveLan: flag('serveLan', false),
   );
 }
 
@@ -121,6 +151,7 @@ Future<SetupResult> applySetup(SetupPlan plan, {String? settingsFile}) async {
       'installSkill': plan.installSkill,
       'rebuildOnOpen': plan.rebuildOnOpen,
       'serveLan': plan.serveLan,
+      'setupVersion': appVersion,
       'configured_at': DateTime.now().toIso8601String(),
     }));
     done.add('saved settings: ${settings.path}');
