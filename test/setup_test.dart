@@ -85,4 +85,16 @@ void main() {
     expect(result.error, contains('does not exist'));
     expect(File(settings).existsSync(), isFalse, reason: 'a failed setup stores nothing');
   });
+
+  test('bank access is off until the owner grants it', () {
+    expect(normaliseBank(null), 'off', reason: 'no answer means no access');
+    expect(normaliseBank('plaid'), 'off', reason: 'an unknown choice is not a grant');
+    expect(normaliseBank('statements'), 'statements');
+    expect(normaliseBank('account'), 'account');
+  });
+
+  test('the wizard offers money as a choice, never as a default', () {
+    final plan = defaultPlan();
+    expect(plan.bank, 'off', reason: 'a fresh setup collects no money data');
+  });
 }

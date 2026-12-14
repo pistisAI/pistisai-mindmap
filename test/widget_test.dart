@@ -349,6 +349,37 @@ void main() {
     expect(find.textContaining('demo-record.md:46'), findsNothing);
   });
 
+  testWidgets('the budget with no bank says so, and never draws a zero balance',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(body: BudgetLens(tx: [])),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('No bank connected'), findsOneWidget,
+        reason: 'money off is a state, not a balance of zero');
+    expect(find.textContaining(r'$0'), findsNothing,
+        reason: 'a zero balance would be a number nobody measured');
+  });
+
+  testWidgets('a record with money claims still shows them with no bank attached',
+      (tester) async {
+    final sections = [
+      SectionData('4', '4. Money', [
+        Claim('Revenue is about 14k a month.', 'demo-record.md:46', 0),
+      ], const [], lens: 'budget'),
+    ];
+    tester.view.physicalSize = const Size(1400, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: BudgetLens(tx: const [], recordSections: sections)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No bank connected'), findsOneWidget);
+    expect(find.textContaining('demo-record.md'), findsOneWidget,
+        reason: 'the record\'s own money claims are not hidden by a missing bank');
+  });
+
   group('the cartography', () {
     const nodeA = CartoNode(id: 'a', label: 'Ada', sub: '3×', weight: 3);
     const nodeB = CartoNode(id: 'b', label: 'Bo', sub: '1×', weight: 1);

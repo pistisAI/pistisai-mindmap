@@ -2400,6 +2400,7 @@ class _SetupWizardState extends State<SetupWizard> {
   late final TextEditingController _record = TextEditingController(text: _defaults.recordDir);
   late final TextEditingController _harness = TextEditingController(text: _defaults.harnessDir);
   late bool _installSkill = _defaults.installSkill;
+  late String _bank = _defaults.bank;
   late bool _rebuild = _defaults.rebuildOnOpen;
   late bool _lan = _defaults.serveLan;
   bool _busy = false;
@@ -2423,6 +2424,7 @@ class _SetupWizardState extends State<SetupWizard> {
       installSkill: _installSkill,
       rebuildOnOpen: _rebuild,
       serveLan: _lan,
+      bank: _bank,
     ));
     if (!mounted) return;
     if (result.ok) {
@@ -2461,7 +2463,7 @@ class _SetupWizardState extends State<SetupWizard> {
                 Text('Set up your map', style: ts(22, weight: 600, color: T.ink)),
                 const SizedBox(height: 6),
                 Text(
-                  'Three answers about the skill that keeps this map in step. The app reads the '
+                  'Four answers about the skill that keeps this map in step. The app reads the '
                   'map; the agent writes it. Nothing here is about your records themselves.',
                   style: ts(12.5, color: T.muted, height: 1.5),
                 ),
@@ -2478,6 +2480,31 @@ class _SetupWizardState extends State<SetupWizard> {
                   controller: _harness,
                 ),
                 const SizedBox(height: 16),
+                Text('MONEY IN THE MAP', style: ts(10.5, weight: 600, color: T.muted)),
+                const SizedBox(height: 6),
+                Segmented(
+                  labels: const ['No bank', 'Statement files', 'Connected account'],
+                  index: const ['off', 'statements', 'account'].indexOf(_bank),
+                  onChanged: (i) => setState(
+                      () => _bank = const ['off', 'statements', 'account'][i]),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  switch (_bank) {
+                    'statements' =>
+                      'You export a statement from your bank and drop the file in the record '
+                          'folder. No credentials, no connection: the map reads the file.',
+                    'account' =>
+                      'A connected account needs a provider (Plaid or similar) configured in the '
+                          'harness, with its own credentials. This app never holds bank '
+                          'credentials, and nothing is connected until that exists.',
+                    _ =>
+                      'Off. The Budget tab says no bank is connected, and no money data is '
+                          'collected or drawn. Turn it on only if you want it.',
+                  },
+                  style: ts(11, color: T.faint, height: 1.45),
+                ),
+                const SizedBox(height: 14),
                 _toggle(
                   'Install the skill and builder in that harness',
                   _installSkill,
@@ -3499,6 +3526,31 @@ class _BudgetLensState extends State<BudgetLens> {
 
   @override
   Widget build(BuildContext context) {
+    // No money data is not a zero balance. Drawing $0.00 when nothing was ever
+    // read would be the most confident lie in the app.
+    // A record can hold money claims without any bank attached; then the note
+    // belongs above them, not instead of them.
+    final noBank = widget.tx.isEmpty;
+    if (noBank && widget.recordSections.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('No bank connected', style: ts(15, weight: 600, color: T.ink)),
+              const SizedBox(height: 8),
+              Text(
+                'Money is off in setup, or no statement has been imported yet. '
+                'Nothing is estimated and no balance is assumed.',
+                textAlign: TextAlign.center,
+                style: ts(12, color: T.muted, height: 1.45),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final rows = _filtered;
     final inSum = rows.where((t) => t.amt > 0).fold<double>(0, (a, t) => a + t.amt);
     final outSum = rows.where((t) => t.amt < 0).fold<double>(0, (a, t) => a - t.amt);
@@ -3521,6 +3573,16 @@ class _BudgetLensState extends State<BudgetLens> {
         final shown = rows.take(_limit).toList();
         final left = _CatsPanel(totals: catTotals, outSum: outSum);
         final right = _TrendPanel(rows: rows, inSum: inSum, outSum: outSum, avgIn: avgIn, avgOut: avgOut);
+        final note = noBank
+            ? Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Text(
+                  'No bank connected — money is off in setup, or no statement has been '
+                  'imported yet. Nothing is estimated and no balance is assumed.',
+                  style: ts(11.5, color: T.muted, height: 1.45),
+                ),
+              )
+            : null;
         final band1 = wide
             ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(flex: 5, child: left),
@@ -3549,45 +3611,49 @@ class _BudgetLensState extends State<BudgetLens> {
             child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 48),
           children: [
-            _KpiStrip(
-              balance: balance,
-              asOf: asOf,
-              inSum: inSum,
-              outSum: outSum,
-              net: net,
-              count: rows.length,
-              months: months,
-            ),
-            const SizedBox(height: 10),
-            _Filters(
-              period: _period,
-              month: _month,
-              months: _months,
-              cats: cats,
-              selected: _cats,
-              onPeriod: (v) => setState(() { _period = v; _month = ''; _limit = 120; }),
-              onMonth: (v) => setState(() { _month = v; _limit = 120; }),
-              onQuery: (v) => setState(() { _q = v; _limit = 120; }),
-              onCat: (c) => setState(() {
-                if (_cats.contains(c)) {
-                  _cats.remove(c);
-                } else {
-                  _cats.add(c);
-                }
-                _limit = 120;
-              }),
-              onReset: () => setState(() {
-                _period = 'all';
-                _month = '';
-                _q = '';
-                _cats.clear();
-                _limit = 120;
-              }),
-            ),
-            const SizedBox(height: 12),
-            band1,
-            const SizedBox(height: 12),
-            band2,
+            if (noBank)
+              note!
+            else ...[
+              _KpiStrip(
+                balance: balance,
+                asOf: asOf,
+                inSum: inSum,
+                outSum: outSum,
+                net: net,
+                count: rows.length,
+                months: months,
+              ),
+              const SizedBox(height: 10),
+              _Filters(
+                period: _period,
+                month: _month,
+                months: _months,
+                cats: cats,
+                selected: _cats,
+                onPeriod: (v) => setState(() { _period = v; _month = ''; _limit = 120; }),
+                onMonth: (v) => setState(() { _month = v; _limit = 120; }),
+                onQuery: (v) => setState(() { _q = v; _limit = 120; }),
+                onCat: (c) => setState(() {
+                  if (_cats.contains(c)) {
+                    _cats.remove(c);
+                  } else {
+                    _cats.add(c);
+                  }
+                  _limit = 120;
+                }),
+                onReset: () => setState(() {
+                  _period = 'all';
+                  _month = '';
+                  _q = '';
+                  _cats.clear();
+                  _limit = 120;
+                }),
+              ),
+              const SizedBox(height: 12),
+              band1,
+              const SizedBox(height: 12),
+              band2,
+            ],
             if (widget.recordSections.isNotEmpty) ...[
               const SizedBox(height: 12),
               _RecordPanel(sections: widget.recordSections),

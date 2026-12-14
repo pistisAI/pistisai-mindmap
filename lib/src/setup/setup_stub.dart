@@ -1,17 +1,24 @@
 /// The first-run setup exists only on a desktop: a browser tab cannot write the
 /// skill into a harness. On the web the wizard says so and points at the command.
+const bankChoices = <String>{'off', 'statements', 'account'};
+
+String normaliseBank(String? value) =>
+    bankChoices.contains(value) ? value! : 'off';
+
 class SetupPlan {
   final String recordDir;
   final String harnessDir;
   final bool installSkill;
   final bool rebuildOnOpen;
   final bool serveLan;
+  final String bank;
   const SetupPlan({
     required this.recordDir,
     required this.harnessDir,
     required this.installSkill,
     required this.rebuildOnOpen,
     required this.serveLan,
+    this.bank = 'off',
   });
 }
 

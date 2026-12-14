@@ -34,6 +34,11 @@ SCRIPTS = ["mindmap-graph.py", "mindmap-sources.py"]
 # to travel with it: an installed builder without it dies on
 # "no vocabulary: types.json missing and tool/types.default.json absent".
 VOCABULARY = "types.default.json"
+# No bank collector ships with this skill. A collector is bank-specific — an
+# endpoint, an account key, a signed-in browser — and putting one here would
+# publish somebody's account details and promise an integration this project
+# does not maintain. The skill defines the file contract instead; the adapter
+# lives in the owner's own harness.
 
 
 def resolve_root(explicit: str | None) -> Path:

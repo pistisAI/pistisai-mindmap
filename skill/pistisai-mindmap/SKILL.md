@@ -1,7 +1,7 @@
 ---
 name: pistisai-mindmap
 description: "Use when building a live map of a person or business."
-version: 0.2.0
+version: 0.2.1
 author: PistisAI
 license: MIT
 metadata:
@@ -88,6 +88,39 @@ The app writes what the owner decided to **`decisions.json`, beside the record**
 - A missing file means nothing was decided. A malformed one is a build error, not a default:
   silently re-proposing what the owner rejected is worse than stopping.
 - `PISTISAI_MINDMAP_DECISIONS` points the builder at a different decision file.
+
+## Money — opt-in, and off until the owner turns it on
+
+The map can show money. It never does so uninvited: a record with no money data draws no
+money, and the Budget tab says no bank is connected rather than showing an empty balance.
+
+`setup.json` carries `bank`, one of three values, written by the setup wizard:
+
+| value | what it means |
+|---|---|
+| `off` (default) | nothing is collected, read or drawn |
+| `statements` | the owner exports a statement from their bank and drops the file in the record folder — read-only, no credentials anywhere |
+| `account` | a connected account through an aggregator (Plaid, Teller, GoCardless). **No adapter ships with this skill**: the harness holds the provider credentials, this app holds none, and until an adapter is configured the choice records an intent, not a connection |
+
+**The statement contract** (`statements`, and what an adapter must produce):
+
+| column | rule |
+|---|---|
+| `Date` | `YYYY-MM-DD`, the posted date, never the date the owner thinks they sent it |
+| `Description` | merchant or counterparty as the bank writes it |
+| `Sub-description` | optional detail line |
+| `Type of Transaction` | `Credit` or `Debit` |
+| `Amount` | signed, negative is money out |
+| `Balance` | the running balance **after** that row |
+
+Rules that keep money honest:
+
+- A money row is `document` confidence and dated by its own date; source is the file it came from.
+- The balance is the auditable fact. Where the signed amount and the balance delta disagree
+  (reversals, refunds), the delta wins and the discrepancy is reported, not smoothed over.
+- Never invent an amount, a payee or a running balance. A missing balance stays blank.
+- Collect as often as the bank posts — card transactions appear within minutes, so a daily
+  sweep is blind for most of the day. Rebuild once per change, not on a fixed redraw.
 
 ## Where the files live
 

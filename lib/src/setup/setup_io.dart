@@ -17,18 +17,31 @@ String settingsPath() {
       .join(Platform.pathSeparator);
 }
 
+/// How money reaches the map. Bank access is a grant the owner makes, never a
+/// default: with `off` the Budget tab has nothing to draw and the app says so.
+/// `statements` reads CSV exports the owner drops in the record folder — no
+/// credentials anywhere. `account` is a connected bank through an aggregator;
+/// the harness holds the provider credentials, this app never does, and until a
+/// provider is configured the choice records an intent, not a connection.
+const bankChoices = <String>{'off', 'statements', 'account'};
+
+String normaliseBank(String? value) =>
+    bankChoices.contains(value) ? value! : 'off';
+
 class SetupPlan {
   final String recordDir;
   final String harnessDir;
   final bool installSkill;
   final bool rebuildOnOpen;
   final bool serveLan;
+  final String bank;
   const SetupPlan({
     required this.recordDir,
     required this.harnessDir,
     required this.installSkill,
     required this.rebuildOnOpen,
     required this.serveLan,
+    this.bank = 'off',
   });
 }
 
@@ -92,6 +105,7 @@ SetupPlan defaultPlan() {
     installSkill: flag('installSkill', true),
     rebuildOnOpen: flag('rebuildOnOpen', true),
     serveLan: flag('serveLan', false),
+    bank: normaliseBank(saved['bank'] as String?),
   );
 }
 
@@ -112,6 +126,12 @@ Future<SetupResult> applySetup(SetupPlan plan, {String? settingsFile}) async {
   try {
     final record = Directory(plan.recordDir)..createSync(recursive: true);
     done.add('record directory: ${record.path}');
+    done.add(switch (normaliseBank(plan.bank)) {
+      'statements' => 'money: statement files — drop an export in the record folder',
+      'account' => 'money: connected account — needs a provider in the harness; '
+          'nothing is connected until it is configured',
+      _ => 'money: off — the Budget tab says no bank is connected',
+    });
 
     if (plan.installSkill) {
       final harness = Directory(plan.harnessDir);
@@ -155,6 +175,7 @@ Future<SetupResult> applySetup(SetupPlan plan, {String? settingsFile}) async {
       'installSkill': plan.installSkill,
       'rebuildOnOpen': plan.rebuildOnOpen,
       'serveLan': plan.serveLan,
+      'bank': normaliseBank(plan.bank),
       'setupVersion': appVersion,
       'configured_at': DateTime.now().toIso8601String(),
     }));
