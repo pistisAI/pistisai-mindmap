@@ -222,11 +222,11 @@ class BuilderTest(unittest.TestCase):
     def test_a_heuristic_match_is_proposed_never_stated(self):
         # Person ids come from the source line, so the decision store can
         # reject one entry without renumbering everyone else.
-        nadia = next(n for n in self.g["nodes"] if n["id"] == "p9")
+        nadia = next(n for n in self.g["nodes"] if n["id"] == "person:nadia-okonkwo")
         self.assertEqual(nadia["kind"], "person")
         self.assertEqual(nadia["kind_confidence"], "proposed")
         self.assertNotIn("confidence", nadia, "silent 'inferred' is gone")
-        proposal = next(p for p in self.g["proposals"] if p["id"] == "p9")
+        proposal = next(p for p in self.g["proposals"] if p["id"] == "person:nadia-okonkwo")
         self.assertEqual(proposal["status"], "proposed")
         self.assertEqual(proposal["kind"], "person")
         self.assertTrue(proposal["evidence"].startswith("record.md:"))
@@ -352,12 +352,13 @@ class BuilderTest(unittest.TestCase):
                        capture_output=True, text=True)
         with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
             g = json.load(fh)
-        nadia = next(n for n in g["nodes"] if n["id"] == "p9")
+        nadia = next(n for n in g["nodes"] if n["id"] == "person:nadia-okonkwo")
         self.assertEqual(nadia["kind_confidence"], "stated",
-                         "confirmed proposal becomes `stated`")
-        self.assertFalse(any(p["id"] == "p9" for p in g["proposals"]),
+                         "a legacy p<line> confirmation still folds in as `stated`")
+        self.assertFalse(any(p["id"] == "person:nadia-okonkwo" for p in g["proposals"]),
                          "confirmed proposal is removed from the queue")
-        people_rec = next(p for p in g["nodes"] if p["id"] == "p9" and p["type"] == "person")
+        people_rec = next(p for p in g["nodes"]
+                          if p["id"] == "person:nadia-okonkwo" and p["type"] == "person")
         self.assertEqual(people_rec["kind_confidence"], "stated")
 
     def test_a_confirmed_decision_can_change_the_kind(self):
@@ -370,7 +371,7 @@ class BuilderTest(unittest.TestCase):
                        capture_output=True, text=True)
         with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
             g = json.load(fh)
-        nadia = next(n for n in g["nodes"] if n["id"] == "p9")
+        nadia = next(n for n in g["nodes"] if n["id"] == "person:nadia-okonkwo")
         self.assertEqual(nadia["kind"], "agent")
         self.assertEqual(nadia["kind_confidence"], "stated")
 
@@ -435,6 +436,65 @@ class BuilderTest(unittest.TestCase):
         with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
             g = json.load(fh)
         self.assertFalse(any(p["id"] == "p9" for p in g["proposals"]))
+
+    def test_a_decision_survives_an_edit_that_moves_the_line(self):
+        """The id the app writes must still name the same person after an edit.
+
+        A decision keyed by line attaches to whoever sits on that line next; the
+        person the owner rejected yesterday would quietly become somebody else.
+        """
+        self._write_decisions([{"id": "person:pavel-roy", "kind": "person",
+                                "decision": "rejected", "at": "2026-12-10T00:00:00-05:00"}])
+        grown = RECORD.replace("## 2. Money", "## 1b. Added later\n\n- A note that pushes every line down.\n\n## 2. Money")
+        with open(self.md, "w", encoding="utf-8") as fh:
+            fh.write(grown)
+        out = subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        labels = {n["label"] for n in g["nodes"] if n.get("type") == "person"}
+        self.assertNotIn("Pavel Roy", labels, "the rejection still names Pavel after the edit")
+        self.assertIn("Nadia Okonkwo", labels, "and it did not spill onto anyone else")
+
+    def test_a_legacy_line_keyed_decision_still_applies(self):
+        """Decisions written before ids were name-derived are not abandoned."""
+        self._write_decisions([{"id": "p9", "kind": "person",
+                                "decision": "rejected", "at": "2026-12-10T00:00:00-05:00"}])
+        out = subprocess.run([sys.executable, BUILDER, "--md", self.md, "--tx", ""],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
+            g = json.load(fh)
+        labels = {n["label"] for n in g["nodes"] if n.get("type") == "person"}
+        self.assertNotIn("Nadia Okonkwo", labels)
+
+    def test_the_skill_documents_every_marker_the_builder_reads(self):
+        """The skill is the contract the agent follows, so it may not drift.
+
+        A marker added to the builder but missing from the skill is a feature no
+        agent will use; a marker documented but not read is a lie in the manual.
+        """
+        import re
+        with open(BUILDER, encoding="utf-8") as fh:
+            code = fh.read()
+        read = {
+            m.group(1).replace("\\s+", " ").strip().lower()
+            for m in re.finditer(r're\.compile\(r"<!--\\s\*([^:]+):', code)
+        }
+        skill = os.path.join(HERE, "..", "skill", "pistisai-mindmap", "SKILL.md")
+        with open(skill, encoding="utf-8") as fh:
+            doc = fh.read()
+        documented = {
+            m.group(1).strip().lower()
+            for m in re.finditer(r"<!--\s*([a-z\- ]+):", doc)
+            if "|" not in m.group(1)
+        }
+        self.assertTrue(read, "the builder declares its markers with a regex")
+        self.assertEqual(read - documented, set(),
+                         f"markers read but not documented: {read - documented}")
+        self.assertEqual(documented - read, set(),
+                         f"markers documented but never read: {documented - read}")
 
 
 if __name__ == "__main__":

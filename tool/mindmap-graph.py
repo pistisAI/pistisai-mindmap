@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 from typing import Iterable
 
 def record_dir() -> str:
@@ -315,6 +316,19 @@ def parse(path, confirmed_ids=None):
     return meta, sections, nodes, edges
 
 
+def person_id(name: str) -> str:
+    """A person's id is their name, normalised — not the line they sit on.
+
+    The app writes what the owner decided into decisions.json, keyed by id. A
+    line number is not an identity: inserting one bullet above a person renaming
+    them in the owner's eyes, so a decision made yesterday would silently attach
+    to somebody else today. The name is the identity the record actually gives.
+    """
+    slug = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9]+", "-", slug.lower()).strip("-")
+    return f"person:{slug or 'unnamed'}"
+
+
 def people_from(sections, nodes, edges, rejected_ids=None):
     """People are read from the record; aliases come from the head of their own bullet.
 
@@ -335,8 +349,10 @@ def people_from(sections, nodes, edges, rejected_ids=None):
             if not (people_section or ROLE_CUE.match((it.get("role") or "").strip())):
                 continue
             key = p["name"].lower()
-            cand_id = f"p{it['person_line']}"
-            if cand_id in rejected_ids:
+            cand_id = person_id(p["name"])
+            # A decision written before ids became name-derived is keyed p<line>:
+            # it still speaks for the person on that line.
+            if cand_id in rejected_ids or f"p{it['person_line']}" in rejected_ids:
                 # The proposal that pointed at this person was rejected: skip
                 # them entirely so a stale `mentions` edge never lands.
                 continue
@@ -532,7 +548,10 @@ def proposals_from(sections, people, md_path, decisions=None):
     decisions = decisions or {}
     out = []
     for rec in people:
-        if decisions.get(rec["id"], {}).get("decision") in ("confirmed", "rejected"):
+        legacy = f"p{rec['line']}"
+        decided = decisions.get(rec["id"], {}).get("decision") or \
+            decisions.get(legacy, {}).get("decision")
+        if decided in ("confirmed", "rejected"):
             continue
         out.append({"id": rec["id"], "kind": "person", "label": rec["name"],
                     "evidence": f"{os.path.basename(md_path)}:{rec['line']}",
@@ -584,7 +603,7 @@ def main(argv=None):
         # nothing about that node is open. Persons are ordinary entities with
         # `type: "person"`; every field the People page used to read off
         # `people[]` rides on the node so there is one source of truth.
-        decision = confirmed_ids.get(rec["id"])
+        decision = confirmed_ids.get(rec["id"]) or confirmed_ids.get(f"p{rec['line']}")
         confidence = "stated" if decision else "proposed"
         kind = decision["kind"] if decision and decision.get("kind") else "person"
         nodes.append({

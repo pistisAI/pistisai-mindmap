@@ -101,6 +101,10 @@ const _assets = <String, String>{
   'skill/pistisai-mindmap/SKILL.md': 'skills/pistisai/pistisai-mindmap/SKILL.md',
   'tool/mindmap-graph.py': 'scripts/mindmap-graph.py',
   'tool/mindmap-sources.py': 'scripts/mindmap-sources.py',
+  // The builder resolves its vocabulary beside itself. Without this file an
+  // installed builder dies on "no vocabulary", which is a setup that reports
+  // success and then cannot build anything.
+  'tool/types.default.json': 'scripts/types.default.json',
 };
 
 Future<SetupResult> applySetup(SetupPlan plan, {String? settingsFile}) async {

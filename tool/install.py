@@ -30,6 +30,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_SRC = ROOT / "skill/pistisai-mindmap/SKILL.md"
 SCRIPTS = ["mindmap-graph.py", "mindmap-sources.py"]
+# The builder resolves its vocabulary beside itself, so the shipped default has
+# to travel with it: an installed builder without it dies on
+# "no vocabulary: types.json missing and tool/types.default.json absent".
+VOCABULARY = "types.default.json"
 
 
 def resolve_root(explicit: str | None) -> Path:
@@ -43,6 +47,7 @@ def plan(root: Path) -> list[tuple[Path, Path]]:
     pairs = [(SKILL_SRC, root / "skills/pistisai/pistisai-mindmap/SKILL.md")]
     for name in SCRIPTS:
         pairs.append((ROOT / "tool" / name, root / "scripts" / name))
+    pairs.append((ROOT / "tool" / VOCABULARY, root / "scripts" / VOCABULARY))
     return pairs
 
 

@@ -27,4 +27,5 @@ flutter:
     # them in a harness without needing the repository on disk
     - skill/pistisai-mindmap/SKILL.md
     - tool/mindmap-graph.py
+    - tool/types.default.json
     - tool/mindmap-sources.py
