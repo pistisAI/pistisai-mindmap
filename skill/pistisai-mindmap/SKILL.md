@@ -1,7 +1,7 @@
 ---
 name: pistisai-mindmap
 description: "Use when building a live map of a person or business."
-version: 0.3.0
+version: 0.3.1
 author: PistisAI
 license: MIT
 metadata:
@@ -114,6 +114,23 @@ Type of Transaction, Amount, Balance`.
 | `Type of Transaction` | `Credit` or `Debit` |
 | `Amount` | signed; negative is money out |
 | `Balance` | the running balance **after** that row |
+
+**When there is no money data, ask — do not assume.** The app draws an empty Budget tab and
+says no bank is connected; the agent's next move is one question to the owner: *do you want money
+in the map, and how should I get it?* Then it helps, rather than leaving them to figure it out.
+Off is the default until they answer, and an unanswered question is not a yes.
+
+**Two-factor authentication decides the route.** An aggregator (Plaid, Teller, GoCardless) on a
+bank that pushes 2FA to a phone often cannot complete a fresh link unattended, and re-linking is
+the failure people give up on. For such a bank the durable routes are:
+
+1. a **signed-in browser session** kept warm on the owner's own machine — one approval by the
+   owner, the device remembered, then reads only; the agent re-signs when the bank logs it out and
+   says so plainly, and never retries an auth submit;
+2. a **statement export** the owner downloads once a month (or on demand) — crude, and impossible
+   to break.
+
+Name that trade-off when asking. Do not promise an aggregator the bank's 2FA will refuse.
 
 **Who fills it** — all legitimate, all invisible to the app:
 

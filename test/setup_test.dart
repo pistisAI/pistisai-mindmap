@@ -97,8 +97,14 @@ void main() {
     }
   });
 
-  test('the wizard offers money as a choice, never as a default', () {
-    final plan = defaultPlan();
+  test('a plan that says nothing about money collects none', () {
+    // Not defaultPlan(): that reads this machine's settings and would make the
+    // test depend on the host's answers. The constructor's own default is the
+    // contract — a new plan has no bank until someone passes one.
+    const plan = SetupPlan(
+      recordDir: '', harnessDir: '', installSkill: true,
+      rebuildOnOpen: true, serveLan: false,
+    );
     expect(plan.bank, 'off', reason: 'a fresh setup collects no money data');
   });
 }

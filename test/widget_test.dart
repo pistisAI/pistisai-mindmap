@@ -375,7 +375,8 @@ void main() {
       home: Scaffold(body: BudgetLens(tx: const [], recordSections: sections)),
     ));
     await tester.pumpAndSettle();
-    expect(find.textContaining('No bank connected'), findsOneWidget);
+    expect(find.textContaining('No money ledger yet'), findsOneWidget,
+        reason: 'with money on but no ledger, the note invites the agent to connect one');
     expect(find.textContaining('demo-record.md'), findsOneWidget,
         reason: 'the record\'s own money claims are not hidden by a missing bank');
   });

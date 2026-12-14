@@ -3535,8 +3535,10 @@ class _BudgetLensState extends State<BudgetLens> {
               Text('No bank connected', style: ts(15, weight: 600, color: T.ink)),
               const SizedBox(height: 8),
               Text(
-                'Money is off in setup, or no statement has been imported yet. '
-                'Nothing is estimated and no balance is assumed.',
+                'Money is off in setup, or no ledger has been written yet. Ask your agent to '
+                'connect it — it can read a statement export, a signed-in session, or an '
+                'aggregator, and it should ask you which you prefer. Nothing is estimated '
+                'and no balance is assumed.',
                 textAlign: TextAlign.center,
                 style: ts(12, color: T.muted, height: 1.45),
               ),
@@ -3571,8 +3573,9 @@ class _BudgetLensState extends State<BudgetLens> {
             ? Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: Text(
-                  'No bank connected — money is off in setup, or no statement has been '
-                  'imported yet. Nothing is estimated and no balance is assumed.',
+                  'No money ledger yet — money is off in setup, or the agent has not written '
+                  'one. Ask it to connect your bank; it will ask you how. Nothing is '
+                  'estimated and no balance is assumed.',
                   style: ts(11.5, color: T.muted, height: 1.45),
                 ),
               )
