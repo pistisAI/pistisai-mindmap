@@ -88,9 +88,13 @@ void main() {
 
   test('bank access is off until the owner grants it', () {
     expect(normaliseBank(null), 'off', reason: 'no answer means no access');
-    expect(normaliseBank('plaid'), 'off', reason: 'an unknown choice is not a grant');
-    expect(normaliseBank('statements'), 'statements');
-    expect(normaliseBank('account'), 'account');
+    expect(normaliseBank('plaid'), 'off', reason: 'an unknown answer is not a grant');
+    expect(normaliseBank('on'), 'on');
+    // The grant is yes/no: how the ledger is obtained is the agent's business.
+    for (final legacy in ['statements', 'account']) {
+      expect(normaliseBank(legacy), 'on',
+          reason: 'a build that asked "how" still means yes when it said $legacy');
+    }
   });
 
   test('the wizard offers money as a choice, never as a default', () {

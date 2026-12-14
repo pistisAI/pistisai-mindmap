@@ -48,7 +48,7 @@ class InstallPlanTest(unittest.TestCase):
         with open(os.path.join(ROOT, "skill", "pistisai-mindmap", "SKILL.md"),
                   encoding="utf-8") as fh:
             doc = fh.read()
-        for token in ("off", "statements", "account", "Balance", "Amount"):
+        for token in ("off", "on", "Balance", "Amount", "source"):
             self.assertIn(token, doc, "the skill documents how money reaches the map")
 
 

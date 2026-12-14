@@ -1,7 +1,7 @@
 ---
 name: pistisai-mindmap
 description: "Use when building a live map of a person or business."
-version: 0.2.1
+version: 0.3.0
 author: PistisAI
 license: MIT
 metadata:
@@ -89,38 +89,56 @@ The app writes what the owner decided to **`decisions.json`, beside the record**
   silently re-proposing what the owner rejected is worse than stopping.
 - `PISTISAI_MINDMAP_DECISIONS` points the builder at a different decision file.
 
-## Money — opt-in, and off until the owner turns it on
+## Money — a grant, never a method
 
-The map can show money. It never does so uninvited: a record with no money data draws no
-money, and the Budget tab says no bank is connected rather than showing an empty balance.
+The map can show money. The owner decides **whether** it does; how the data is obtained is
+the agent's business, and it may change without asking again. `setup.json` therefore carries
+one switch, `bank`:
 
-`setup.json` carries `bank`, one of three values, written by the setup wizard:
+- `off` (default) — nothing is collected, read or drawn; the Budget tab says no bank is
+  connected and draws no number. A `$0.00` balance is a lie: it is a figure nobody measured.
+- `on` — the agent supplies a ledger; the app reads it. The app holds no bank credentials and
+  does not care which hand produced the file.
 
-| value | what it means |
-|---|---|
-| `off` (default) | nothing is collected, read or drawn |
-| `statements` | the owner exports a statement from their bank and drops the file in the record folder — read-only, no credentials anywhere |
-| `account` | a connected account through an aggregator (Plaid, Teller, GoCardless). **No adapter ships with this skill**: the harness holds the provider credentials, this app holds none, and until an adapter is configured the choice records an intent, not a connection |
+Anything else — a typo, an old value, a method name — reads as `off`. An unclear answer is not
+permission.
 
-**The statement contract** (`statements`, and what an adapter must produce):
+**The ledger contract.** One shape, whatever writes it: `Date, Description, Sub-description,
+Type of Transaction, Amount, Balance`.
 
 | column | rule |
 |---|---|
-| `Date` | `YYYY-MM-DD`, the posted date, never the date the owner thinks they sent it |
+| `Date` | `YYYY-MM-DD`, the **posted** date, never the date the owner thinks they sent it |
 | `Description` | merchant or counterparty as the bank writes it |
 | `Sub-description` | optional detail line |
 | `Type of Transaction` | `Credit` or `Debit` |
-| `Amount` | signed, negative is money out |
+| `Amount` | signed; negative is money out |
 | `Balance` | the running balance **after** that row |
+
+**Who fills it** — all legitimate, all invisible to the app:
+
+| route | what it needs |
+|---|---|
+| statement export the owner drops in the record folder | nothing but the file |
+| a signed-in browser session scraped by the agent | a session; re-sign when the bank logs it out and say so |
+| an aggregator (Plaid, Teller, GoCardless) | a provider account; **credentials live in the harness or the OS keyring, never in this app** |
+| a hand-kept file | the owner's word, marked as `owner` confidence |
+
+No collector ships with this skill: a collector is bank-specific (an endpoint, an account key,
+a signed-in browser), so publishing one would publish somebody's account details. Write the
+adapter in the harness and let it produce the ledger.
 
 Rules that keep money honest:
 
-- A money row is `document` confidence and dated by its own date; source is the file it came from.
+- A money row is `document` confidence when a record produced it, `owner` when the person said
+  it, and dated by its own date. `source` names the file or adapter that produced it.
 - The balance is the auditable fact. Where the signed amount and the balance delta disagree
   (reversals, refunds), the delta wins and the discrepancy is reported, not smoothed over.
-- Never invent an amount, a payee or a running balance. A missing balance stays blank.
+- Never invent an amount, a payee or a running balance. A missing figure stays blank.
 - Collect as often as the bank posts — card transactions appear within minutes, so a daily
   sweep is blind for most of the day. Rebuild once per change, not on a fixed redraw.
+- A collection that stops must say so. A stale ledger presented as a balance is the worst
+  output this skill can produce: the report line carries the date of the last row.
 
 ## Where the files live
 

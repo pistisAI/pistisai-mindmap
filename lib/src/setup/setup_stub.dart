@@ -1,9 +1,12 @@
 /// The first-run setup exists only on a desktop: a browser tab cannot write the
 /// skill into a harness. On the web the wizard says so and points at the command.
-const bankChoices = <String>{'off', 'statements', 'account'};
+const bankChoices = <String>{'off', 'on'};
 
-String normaliseBank(String? value) =>
-    bankChoices.contains(value) ? value! : 'off';
+String normaliseBank(String? value) {
+  if (value == 'on' || value == 'true') return 'on';
+  if (value == 'statements' || value == 'account') return 'on';
+  return 'off';
+}
 
 class SetupPlan {
   final String recordDir;

@@ -2483,25 +2483,19 @@ class _SetupWizardState extends State<SetupWizard> {
                 Text('MONEY IN THE MAP', style: ts(10.5, weight: 600, color: T.muted)),
                 const SizedBox(height: 6),
                 Segmented(
-                  labels: const ['No bank', 'Statement files', 'Connected account'],
-                  index: const ['off', 'statements', 'account'].indexOf(_bank),
-                  onChanged: (i) => setState(
-                      () => _bank = const ['off', 'statements', 'account'][i]),
+                  labels: const ['No bank', 'Money in the map'],
+                  index: _bank == 'on' ? 1 : 0,
+                  onChanged: (i) => setState(() => _bank = i == 1 ? 'on' : 'off'),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  switch (_bank) {
-                    'statements' =>
-                      'You export a statement from your bank and drop the file in the record '
-                          'folder. No credentials, no connection: the map reads the file.',
-                    'account' =>
-                      'A connected account needs a provider (Plaid or similar) configured in the '
-                          'harness, with its own credentials. This app never holds bank '
-                          'credentials, and nothing is connected until that exists.',
-                    _ =>
-                      'Off. The Budget tab says no bank is connected, and no money data is '
+                  _bank == 'on'
+                      ? 'Your agent gets the transactions however it can — a statement export, '
+                          'a signed-in session, an aggregator — and writes one ledger. This app '
+                          'reads that ledger and holds no bank credentials. Nothing is '
+                          'estimated: a missing figure stays blank.'
+                      : 'Off. The Budget tab says no bank is connected, and no money data is '
                           'collected or drawn. Turn it on only if you want it.',
-                  },
                   style: ts(11, color: T.faint, height: 1.45),
                 ),
                 const SizedBox(height: 14),

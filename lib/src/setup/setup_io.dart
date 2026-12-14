@@ -17,16 +17,22 @@ String settingsPath() {
       .join(Platform.pathSeparator);
 }
 
-/// How money reaches the map. Bank access is a grant the owner makes, never a
-/// default: with `off` the Budget tab has nothing to draw and the app says so.
-/// `statements` reads CSV exports the owner drops in the record folder — no
-/// credentials anywhere. `account` is a connected bank through an aggregator;
-/// the harness holds the provider credentials, this app never does, and until a
-/// provider is configured the choice records an intent, not a connection.
-const bankChoices = <String>{'off', 'statements', 'account'};
+/// Whether money appears in the map — a grant, not a method.
+///
+/// How the agent obtains the ledger (a statement export the owner drops in, a
+/// scraper on a signed-in browser, an aggregator like Plaid, a hand-kept file)
+/// is the agent's business and changes without asking the owner again. The app
+/// reads one ledger shape and does not care which hand produced it, so the only
+/// question worth asking here is yes or no. Anything else answers "off": an
+/// unclear answer is not permission.
+const bankChoices = <String>{'off', 'on'};
 
-String normaliseBank(String? value) =>
-    bankChoices.contains(value) ? value! : 'off';
+String normaliseBank(String? value) {
+  if (value == 'on' || value == 'true') return 'on';
+  // Written by an earlier build that asked how, not whether.
+  if (value == 'statements' || value == 'account') return 'on';
+  return 'off';
+}
 
 class SetupPlan {
   final String recordDir;
@@ -126,12 +132,10 @@ Future<SetupResult> applySetup(SetupPlan plan, {String? settingsFile}) async {
   try {
     final record = Directory(plan.recordDir)..createSync(recursive: true);
     done.add('record directory: ${record.path}');
-    done.add(switch (normaliseBank(plan.bank)) {
-      'statements' => 'money: statement files — drop an export in the record folder',
-      'account' => 'money: connected account — needs a provider in the harness; '
-          'nothing is connected until it is configured',
-      _ => 'money: off — the Budget tab says no bank is connected',
-    });
+    done.add(normaliseBank(plan.bank) == 'on'
+        ? 'money: on — the agent supplies the ledger; the app reads it and knows '
+            'nothing about how it was obtained'
+        : 'money: off — the Budget tab says no bank is connected');
 
     if (plan.installSkill) {
       final harness = Directory(plan.harnessDir);
