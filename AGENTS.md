@@ -20,8 +20,9 @@ workshop, and they are the only data allowed in git, in tests, in docs and in sc
    comments, and the acceptance criteria before writing code.
 2. **Claim by assigning yourself.** The GitHub assignee *is* the claim. A comment saying "I'm on it"
    without an assignee is not a claim, and an unassigned issue with an open PR reads as unclaimed.
-3. **One issue, one branch, one worktree.** `git worktree add ../mm-<issue> -b fix/<issue>-<slug>`
-   from a fresh `origin/master`. Never two agents in one checkout.
+3. **One issue, one branch, one worktree.** `git worktree add <worktree-root>/mm-<issue> -b fix/<issue>-<slug>`
+   from a fresh `origin/master`. Never two agents in one checkout. Keep worktrees on the data
+   drive, outside the home directory: a dead OS disk must not take uncommitted work with it.
 4. **Refresh before you start.** `git fetch origin && git rebase origin/master`. The release
    workflow commits its own version bump to master, so local master is behind after every release.
 5. **Open a PR. Do not merge it.** Merging is the loop's job, not the author's.
@@ -42,6 +43,21 @@ flutter test                              # must print "All tests passed!"
 
 `flutter test` alone is not the gate: the builder, the version guard and the no-live-record guard
 fail independently of it.
+
+## Serving the map
+
+- **The app is Dart.** Anything that serves the map is Dart in this repo — the app's own
+  `lib/src/server/web_server_io.dart`, or a Dart entry point that calls it. The only Python here is
+  the builder (`tool/mindmap-graph.py`, `tool/mindmap-sources.py`). Never add a Python server, and
+  never shell out to a static file server.
+- **Never serve the record folder.** The web build (`build/web`) and the record (`record.md`,
+  `graph.json`, `budget-tx.json`, `sources.json`) never share a served directory. The app's server
+  answers the bundle plus exactly three names from the record directory — `graph.json`,
+  `sources.json`, `app-version.json`. `record.md` and `budget-tx.json` are 404 on every path.
+- **A path prefix is behind the server, not in front of it.** The token server re-roots the bundle
+  under `/s/<token>/`; a host that mounts the map at `/mindmap` must strip that prefix before the
+  Dart server sees the request. Never mount the record directory behind a funnel or any public
+  proxy.
 
 ## The map's rules
 

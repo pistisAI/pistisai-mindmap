@@ -30,7 +30,12 @@ class LocalWebServer {
   /// The path token for this run; null when stopped. Every URL carries it.
   String? get token => _token;
 
-  Future<void> start({int? port, Directory? webRoot, Directory? dataDir}) async {
+  Future<void> start({
+    int? port,
+    Directory? webRoot,
+    Directory? dataDir,
+    InternetAddress? host,
+  }) async {
     if (_server != null) return;
     final requested = port ?? (await settings())['port'] as int? ?? defaultPort;
     final resolvedWebRoot = webRoot ?? await _resolveWebRoot();
@@ -42,12 +47,18 @@ class LocalWebServer {
     }
     _webRoot = resolvedWebRoot;
     _dataDir = dataDir ?? recordDirectory() ?? Directory.current;
+    if (_webRoot!.absolute.path == _dataDir!.absolute.path) {
+      throw StateError(
+        'The record folder is not a web root: build the web app into its own directory '
+        '(`build/web`) and serve that beside the record, never the record folder itself.',
+      );
+    }
     _token = _mintToken();
 
     Object? lastError;
     for (var candidate = requested; candidate <= requested + 20; candidate++) {
       try {
-        _server = await HttpServer.bind(InternetAddress.anyIPv4, candidate, shared: false);
+        _server = await HttpServer.bind(host ?? InternetAddress.anyIPv4, candidate, shared: false);
         _port = candidate;
         lastError = null;
         break;
@@ -172,7 +183,11 @@ class LocalWebServer {
           return;
       }
       final file = safeJoin(_webRoot!, Uri.decodeComponent(rel));
-      if (file == null || !await file.exists() || await FileSystemEntity.isDirectory(file.path)) {
+      final recordTwin = safeJoin(_dataDir!, Uri.decodeComponent(rel));
+      if (file == null ||
+          (recordTwin != null && await recordTwin.exists()) ||
+          !await file.exists() ||
+          await FileSystemEntity.isDirectory(file.path)) {
         await _text(res, HttpStatus.notFound, 'Not found.');
         return;
       }
