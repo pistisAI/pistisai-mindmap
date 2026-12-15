@@ -166,6 +166,51 @@ void main() {
     expect(home, 1, reason: 'tapping the wordmark dispatches the home action');
   });
 
+  testWidgets('TopBar exposes exactly Map, People, Budget — Untyped and Involves are gone',
+      (tester) async {
+    tester.view.physicalSize = const Size(1500, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TopBar(
+          tab: 0,
+          onTab: (_) {},
+          onHome: () {},
+          onShare: () {},
+          title: 'Demo record',
+          generated: '2026-12-08T17:19:00-05:00',
+          onReload: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // exactly three tabs survive in the top bar
+    expect(find.text('Map'), findsOneWidget);
+    expect(find.text('People'), findsOneWidget);
+    expect(find.text('Budget'), findsOneWidget);
+    // their functionality folded in; the tabs themselves are not
+    expect(find.text('Untyped'), findsNothing);
+    expect(find.text('Involves'), findsNothing);
+  });
+
+  test('tabFromQuery returns 1 for people and 2 for budget, null for the rest', () {
+    expect(tabFromQuery({'tab': 'people'}), 1,
+        reason: '?tab=people opens the People lens');
+    expect(tabFromQuery({'tab': 'budget'}), 2,
+        reason: '?tab=budget opens the Budget lens');
+    expect(tabFromQuery({'view': 'involves'}), isNull,
+        reason: 'the involvement view folded into Map and People; the URL no longer names a tab');
+    expect(tabFromQuery({'view': 'involvement'}), isNull);
+    expect(tabFromQuery({'tab': 'untyped'}), isNull,
+        reason: 'Untyped folded into Map; the URL no longer names a tab');
+    expect(tabFromQuery({'tab': 'map'}), isNull,
+        reason: 'Map is the default, so it never needs to be named');
+    expect(tabFromQuery({}), isNull);
+  });
+
   testWidgets('with no record it says so, and offers the demo explicitly', (tester) async {
     var demos = 0;
     var setups = 0;

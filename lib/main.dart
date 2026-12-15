@@ -642,20 +642,39 @@ Map<String, String> _relationLabels(Map<String, dynamic> j) {
 
 String profileLabel(String p) => p == 'business' ? 'Work' : 'Personal';
 
-/// Which tab a page URL asks for, or null when it names none. Map, People,
-/// Budget and Untyped use `?tab=`; the involvement lens uses `?view=involves`
-/// (its `?select=<id>` rides alongside). One place, so a new tab is one line.
+/// Which tab a page URL asks for, or null when it names none. Map is the
+/// default so the URL never needs to name it; `?tab=people` and `?tab=budget`
+/// are the only switches the rest of the app cares about. The involvement
+/// view folded into Map and People; the URL no longer names a tab.
 int? tabFromQuery(Map<String, String> query) {
-  if (query['view'] == 'involves') return 4;
   switch (query['tab']) {
     case 'budget':
       return 2;
     case 'people':
       return 1;
-    case 'untyped':
-      return 3;
   }
   return null;
+}
+
+/// One row of the involvement view: the far side's label and a human-readable
+/// "how" describing the edge. A node's relations come straight off the edge
+/// store; nothing here is a second copy and an empty set stays empty.
+List<(String, String)> involvementRows(GraphData data, String id) {
+  final links = data.linksFrom(id);
+  final out = <(String, String)>[];
+  final claimId = RegExp(r'^s\d+i\d+$');
+  for (final edges in links.values) {
+    for (final e in edges) {
+      final otherId = e.other(id);
+      if (otherId == null || claimId.hasMatch(otherId)) continue;
+      final label = data.labelFor(otherId) ?? otherId;
+      final how = e.source != null && e.source!.isNotEmpty
+          ? '${e.type} · weight ${e.weight} · ${lineRef(e.source!)}'
+          : '${e.type} · weight ${e.weight}';
+      out.add((label, how));
+    }
+  }
+  return out;
 }
 
 /// A claim's source, as short as it can be while staying checkable: the line number.
@@ -935,8 +954,6 @@ class _ShellState extends State<Shell> {
                         recordSections: [
                           ...g.inLens('budget').where((s) => s.profile == profile)
                         ]),
-                    UntypedLens(data: g, profile: profile),
-                    InvolvesLens(data: g, profile: profile),
                   ],
                 ),
               ),
@@ -1065,7 +1082,7 @@ class TopBar extends StatelessWidget {
           Flexible(
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Segmented(labels: const ['Map', 'People', 'Budget', 'Untyped', 'Involves'], index: tab, onChanged: onTab),
+              child: Segmented(labels: const ['Map', 'People', 'Budget'], index: tab, onChanged: onTab),
             ),
           ),
           const Spacer(),
@@ -1270,8 +1287,10 @@ class _MapLensState extends State<MapLens> {
               : page != null
                   ? SectionPage(
                       section: widget.data.sections[page],
+                      data: widget.data,
                       onBack: _back,
                       onOpenSource: _openSource,
+                      onDecision: widget.onDecision,
                     )
               : widget.data.inProfile(widget.profile).where((s) => s.lens == 'map').isEmpty
                   ? Center(
@@ -1309,6 +1328,7 @@ class _MapLensState extends State<MapLens> {
                   visible: visible,
                       onOpen: _open,
                       onCards: () => setState(() => _graph = false),
+                      onDecision: widget.onDecision,
                     ),
                   ),
                 ]);
@@ -1378,6 +1398,7 @@ CartoTheme get cartoTheme => CartoTheme(
 /// People as a map: nodes sized by how often the record names them, lines where one
 /// claim named two of them.
 class _PeopleGraph extends StatelessWidget {
+  final GraphData data;
   final List<Person> people;
   final int total;
   final List<CoMention> links;
@@ -1385,6 +1406,7 @@ class _PeopleGraph extends StatelessWidget {
   final TypeRegistry? registry;
   final Future<DecisionWrite> Function(Decision) onDecision;
   const _PeopleGraph({
+    required this.data,
     required this.people,
     required this.total,
     required this.links,
@@ -1455,6 +1477,7 @@ class _PeopleGraph extends StatelessWidget {
                     people.firstWhere((x) => x.id == l.other(p.id), orElse: () => p).name,
                     '${l.weight} ${l.weight == 1 ? 'shared claim' : 'shared claims'}'
                   ),
+                ...involvementRows(data, p.id),
               ],
               actions: [
                 ('Open page', () => onOpen(p.id)),
@@ -1522,22 +1545,32 @@ Future<void> _showAfterMessenger(ScaffoldMessengerState? messenger,
 }
 
 /// Sections as a map: sized by claim count, joined where they cite the same document.
+/// Every entity in the visible sections belongs here, including the untyped and the
+/// proposed — the proposal queue lives on the section page itself, not in a separate
+/// tab.
 class _MapGraph extends StatelessWidget {
   final GraphData data;
   final List<int> visible;
   final void Function(int) onOpen;
   final VoidCallback onCards;
-  const _MapGraph(
-      {required this.data, required this.visible, required this.onOpen, required this.onCards});
+  final Future<DecisionWrite> Function(Decision) onDecision;
+  const _MapGraph({
+    required this.data,
+    required this.visible,
+    required this.onOpen,
+    required this.onCards,
+    required this.onDecision,
+  });
 
   int _sectionIndex(String sectionId) =>
       int.tryParse(sectionId.replaceAll(RegExp(r'\D'), '')) ?? -1;
 
-  /// Marked entities whose declared kind keeps them in the map; an entity the
-  /// record leaves untyped belongs to the Untyped review, not to this drawing.
+  /// Every entity whose section is visible — typed, untyped, and proposed alike.
+  /// The Untyped lens is gone; the map draws them and the section page lets the
+  /// owner Confirm or Reject each one inline.
   List<EntityNode> get _entities => [
         for (final e in data.entities)
-          if (e.kind.isNotEmpty && visible.contains(_sectionIndex(e.section))) e
+          if (visible.contains(_sectionIndex(e.section))) e
       ];
 
   List<CartoEdge> get _links {
@@ -1575,7 +1608,8 @@ class _MapGraph extends StatelessWidget {
       for (final i in visible)
         if (data.sections[i].kind != null && data.sections[i].kind!.isNotEmpty)
           data.sections[i].kind!,
-      for (final e in entities) e.kind,
+      for (final e in entities)
+        if (e.kind.isNotEmpty) e.kind,
     };
     final legend = <(String, String)>[('section', 'section')];
     for (final k in entityKinds) {
@@ -1596,9 +1630,13 @@ class _MapGraph extends StatelessWidget {
         CartoNode(
           id: e.id,
           label: e.label,
-          sub: e.role != null ? '${kindLabel(data.typeRegistry, e.kind)} · ${e.role}' : kindLabel(data.typeRegistry, e.kind),
+          sub: e.kind.isEmpty
+              ? 'untyped'
+              : (e.role != null
+                  ? '${kindLabel(data.typeRegistry, e.kind)} · ${e.role}'
+                  : kindLabel(data.typeRegistry, e.kind)),
           weight: 1,
-          kind: e.kind,
+          kind: e.kind.isEmpty ? 'untyped' : e.kind,
           confidence: e.confidence,
         ),
     ];
@@ -1654,6 +1692,7 @@ class _MapGraph extends StatelessWidget {
                 confidence: sec.kindConfidence,
                 relations: [
                   for (final src in sec.sources) (src['label'] ?? 'source', 'cited'),
+                  ...involvementRows(data, 's$i'),
                 ],
                 actions: [
                   ('Open section', () => onOpen(i)),
@@ -1662,19 +1701,41 @@ class _MapGraph extends StatelessWidget {
               );
             }
             final e = entityById[node.id]!;
+            final slot = ProposalSlot(e.id, e.kind.isEmpty ? null : e.kind, e.label);
             return NodeInspector(
               rows: [
-                ('kind', kindLabel(data.typeRegistry, e.kind)),
+                ('kind', kindLabel(data.typeRegistry, e.kind.isEmpty ? 'untyped' : e.kind)),
                 ('in section', '§${data.sectionById(e.section)?.n ?? ''}'),
                 if (e.role != null) ('role', e.role!),
               ],
               note: e.label,
               confidence: e.confidence,
-              relations: const [],
+              relations: involvementRows(data, e.id),
               actions: [
                 ('Open section', () => onOpen(_sectionIndex(e.section))),
                 ('Copy link', () => _copy('?section=${data.sectionById(e.section)?.n ?? ''}')),
               ],
+              proposal: slot,
+              onConfirm: (kind) async {
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                final w = await onDecision(Decision(
+                  id: e.id,
+                  kind: kind,
+                  decision: 'confirmed',
+                  at: _nowIso(),
+                ));
+                return _showAfterMessenger(messenger, w, 'confirmed', kind ?? e.kind);
+              },
+              onReject: () async {
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                final w = await onDecision(Decision(
+                  id: e.id,
+                  kind: e.kind.isEmpty ? null : e.kind,
+                  decision: 'rejected',
+                  at: _nowIso(),
+                ));
+                return _showAfterMessenger(messenger, w, 'rejected', null);
+              },
             );
           },
           emptyNote: 'Nothing in this profile yet',
@@ -2091,17 +2152,37 @@ class Sidebar extends StatelessWidget {
 /// One section, full record. Cards are summaries; this is the thing they point at.
 class SectionPage extends StatelessWidget {
   final SectionData section;
+  final GraphData data;
   final VoidCallback onBack;
   final void Function(String) onOpenSource;
+  final Future<DecisionWrite> Function(Decision) onDecision;
   const SectionPage({
     super.key,
     required this.section,
+    required this.data,
     required this.onBack,
     required this.onOpenSource,
+    required this.onDecision,
   });
+
+  /// The entities this section owns — read straight off `data.entities` so the
+  /// page never invents a row. An entity whose section is this section belongs
+  /// here; if the edge store has `section:$id` as a node, those connect through
+  /// `data.linksFrom` and the row comes from the involvement projection.
+  List<EntityNode> get _entities => [
+        for (final e in data.entities)
+          if (e.section == 's${section.n}' ||
+              e.section == section.n ||
+              data.linksFrom('section:${section.n}').values.any((edges) =>
+                  edges.any((edge) => edge.from == e.id || edge.to == e.id)))
+            e
+      ];
 
   @override
   Widget build(BuildContext context) {
+    final entities = _entities;
+    final sectionRelations = involvementRows(data, 's${section.n}');
+    final showInvolves = entities.isNotEmpty || sectionRelations.isNotEmpty;
     return ListView(
       padding: const EdgeInsets.fromLTRB(28, 18, 28, 64),
       children: [
@@ -2145,6 +2226,141 @@ class SectionPage extends StatelessWidget {
                         color: c.depth > 0 ? T.muted : T.body, height: 1.5),
                   ),
                 ),
+              if (showInvolves) ...[
+                const SizedBox(height: 20),
+                Container(height: 1, color: T.line2),
+                const SizedBox(height: 12),
+                Text('INVOLVES',
+                    style: ts(9.5, weight: 600, color: T.faint, track: 0.8)),
+                const SizedBox(height: 8),
+                for (final e in entities)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                      decoration: BoxDecoration(
+                        color: T.card,
+                        borderRadius: BorderRadius.circular(T.rS),
+                        border: Border.all(
+                            color: T.goldWarm.withValues(alpha: 0.22)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            Expanded(
+                              child: Text(e.label,
+                                  style: ts(13, weight: 600, color: T.ink)),
+                            ),
+                            if (e.confidence != null) ...[
+                              const SizedBox(width: 8),
+                              ConfidenceBadge(confidence: e.confidence!),
+                            ],
+                          ]),
+                          if (e.kind.isEmpty)
+                            Text('untyped · the record left this open',
+                                style: ts(10.5, color: T.faint))
+                          else
+                            Text('type · ${kindLabel(data.typeRegistry, e.kind)}',
+                                style: ts(10.5, color: T.faint)),
+                          ...[
+                            for (final r in involvementRows(data, e.id))
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Row(children: [
+                                  Container(width: 3, height: 3, color: T.gold),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                      child: Text(r.$1,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: ts(11.5, color: T.body))),
+                                  Text(r.$2, style: ts(9.5, color: T.faint)),
+                                ]),
+                              ),
+                          ],
+                          if (e.confidence == 'proposed') ...[
+                            const SizedBox(height: 10),
+                            Wrap(spacing: 6, runSpacing: 6, children: [
+                              InkWell(
+                                onTap: () async {
+                                  final messenger = ScaffoldMessenger.maybeOf(context);
+                                  final picked = e.kind.isEmpty ? null : e.kind;
+                                  final w = await onDecision(Decision(
+                                    id: e.id,
+                                    kind: picked,
+                                    decision: 'confirmed',
+                                    at: _nowIso(),
+                                  ));
+                                  await _showAfterMessenger(messenger, w, 'confirmed', picked);
+                                },
+                                borderRadius: BorderRadius.circular(4),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 9, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: T.gold.withValues(alpha: 0.14),
+                                    border: Border.all(
+                                        color: T.gold.withValues(alpha: 0.55)),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text('Confirm',
+                                      style: ts(10.5,
+                                          weight: 600,
+                                          color: T.gold)),
+                                ),
+                              ),
+                              InkWell(
+                                onTap: () async {
+                                  final messenger = ScaffoldMessenger.maybeOf(context);
+                                  final w = await onDecision(Decision(
+                                    id: e.id,
+                                    kind: e.kind.isEmpty ? null : e.kind,
+                                    decision: 'rejected',
+                                    at: _nowIso(),
+                                  ));
+                                  await _showAfterMessenger(messenger, w, 'rejected', null);
+                                },
+                                borderRadius: BorderRadius.circular(4),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 9, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: T.gold.withValues(alpha: 0.14),
+                                    border: Border.all(
+                                        color: T.gold.withValues(alpha: 0.55)),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text('Reject',
+                                      style: ts(10.5,
+                                          weight: 600,
+                                          color: T.gold)),
+                                ),
+                              ),
+                            ]),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                if (sectionRelations.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  for (final r in sectionRelations)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Row(children: [
+                        Container(width: 3, height: 3, color: T.gold),
+                        const SizedBox(width: 7),
+                        Expanded(
+                            child: Text(r.$1,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: ts(11.5, color: T.body))),
+                        Text(r.$2, style: ts(9.5, color: T.faint)),
+                      ]),
+                    ),
+                ],
+              ],
               const SizedBox(height: 14),
               InkWell(
                 onTap: onBack,
@@ -2420,6 +2636,12 @@ class _SetupWizardState extends State<SetupWizard> {
       _busy = true;
       _error = null;
     });
+    // The version the previous run was set up at, when it differs from the
+    // build that is running now: a different `setupVersion` means a new build
+    // carries questions the old answer does not cover, so the prompt is an
+    // update of the map, not a fresh draft. First runs have no previous
+    // version and stay a first run.
+    final previousVersion = readSettings()['setupVersion'] as String?;
     final result = await applySetup(SetupPlan(
       recordDir: _record.text.trim(),
       harnessDir: _harness.text.trim(),
@@ -2438,6 +2660,9 @@ class _SetupWizardState extends State<SetupWizard> {
           recordDir: _record.text.trim(),
           harnessDir: _harness.text.trim(),
           money: _bank == 'on',
+          previousVersion: (previousVersion != null && previousVersion != appVersion)
+              ? previousVersion
+              : null,
         );
       });
     } else {
@@ -2842,6 +3067,7 @@ class _PeopleLensState extends State<PeopleLens> {
                     )
                   : _graph
                       ? _PeopleGraph(
+                          data: widget.data,
                           people: shown,
                           total: all.length,
                           links: widget.data.coMentions,
@@ -2917,354 +3143,19 @@ Widget viewChips({required bool cards, required VoidCallback onCards, required V
 }
 
 Widget _chip(String label, bool on, VoidCallback tap) {
-    return InkWell(
-      onTap: tap,
-      borderRadius: BorderRadius.circular(4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: on ? T.gold.withValues(alpha: 0.14) : Colors.transparent,
-          border: Border.all(color: on ? T.gold.withValues(alpha: 0.6) : T.line2),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Text(label, style: ts(10, weight: on ? 600 : 400, color: on ? T.gold : T.muted)),
-      ),
-    );
-}
-
-/// The one view that reads proposals: everything the builder computed but nobody
-/// confirmed, each with its evidence line. Every other lens ignores proposals, so
-/// the queue of open questions lives in exactly one place instead of leaking into
-/// the map.
-class UntypedLens extends StatelessWidget {
-  final GraphData data;
-  final String profile;
-  const UntypedLens({super.key, required this.data, required this.profile});
-
-  @override
-  Widget build(BuildContext context) {
-    final props = data.proposals;
-    return Column(children: [
-      LensBar(title: 'Untyped', count: '${props.length} open'),
-      Expanded(
-        child: props.isEmpty
-            ? Center(
-                child: Text('Nothing left untyped in the record',
-                    style: ts(12.5, color: T.muted)),
-              )
-            : ListView(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 48),
-                children: [
-                  Text('What the record left open — proposed, never assumed. Confirm a type by '
-                      'editing the record.',
-                      style: ts(10.5, color: T.faint)),
-                  const SizedBox(height: 10),
-                  for (final p in props) _ProposalCard(proposal: p, registry: data.typeRegistry),
-                ],
-              ),
-      ),
-    ]);
-  }
-}
-
-class _ProposalCard extends StatelessWidget {
-  final Proposal proposal;
-  final TypeRegistry? registry;
-  const _ProposalCard({required this.proposal, required this.registry});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = proposal;
-    final kindText = p.kind == null ? 'untyped' : kindLabel(registry, p.kind!);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+  return InkWell(
+    onTap: tap,
+    borderRadius: BorderRadius.circular(4),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: T.card,
-        borderRadius: BorderRadius.circular(T.rS),
-        border: Border.all(color: T.goldWarm.withValues(alpha: 0.22)),
+        color: on ? T.gold.withValues(alpha: 0.14) : Colors.transparent,
+        border: Border.all(color: on ? T.gold.withValues(alpha: 0.6) : T.line2),
+        borderRadius: BorderRadius.circular(4),
       ),
-      child: Row(children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(p.label, style: ts(13, weight: 600, color: T.ink)),
-            const SizedBox(height: 3),
-            Text(kindText == 'untyped' ? 'untyped' : 'type · $kindText',
-                style: ts(10.5, color: T.faint)),
-            if (p.evidence.isNotEmpty)
-              Text(p.evidence, style: ts(9.5, color: T.faint)),
-          ]),
-        ),
-        ConfidenceBadge(confidence: p.status),
-      ]),
-    );
-  }
-}
-
-// ── involvement lens ────────────────────────────────────────────────────────
-/// One thing the record can answer "who and what is involved" about: an entity, a
-/// person, the subject, the agent, or a section the record declared as an entity.
-class _Thing {
-  final String id;
-  final String label;
-  const _Thing(this.id, this.label);
-}
-
-/// The involvement lens: pick one thing and see every link out of it, grouped by
-/// relation, each with its weight and the claim that supports it. A pure projection
-/// over `nodes` + `edges` — nothing here was serialised for it, and a thing with no
-/// links says so in one honest line instead of drawing a phantom edge.
-class InvolvesLens extends StatefulWidget {
-  final GraphData data;
-  final String profile;
-  const InvolvesLens({super.key, required this.data, required this.profile});
-  @override
-  State<InvolvesLens> createState() => _InvolvesLensState();
-}
-
-class _InvolvesLensState extends State<InvolvesLens> {
-  String _q = '';
-  String? _selected;
-
-  List<_Thing> get _things {
-    final out = <_Thing>[];
-    // the subject first: a reader looks for themselves before anyone else
-    if (widget.data.subject != null) out.add(_Thing('me', widget.data.subject!));
-    for (final p in widget.data.people) {
-      if (p.profile == widget.profile) out.add(_Thing(p.id, p.name));
-    }
-    if (widget.data.agent != null) out.add(_Thing('a0', widget.data.agent!.name));
-    for (final e in widget.data.entities) {
-      if (e.profile == widget.profile) out.add(_Thing(e.id, e.label));
-    }
-    for (var i = 0; i < widget.data.sections.length; i++) {
-      final s = widget.data.sections[i];
-      if (s.profile == widget.profile && s.kind != null && s.kind!.isNotEmpty) {
-        out.add(_Thing('s$i', s.label));
-      }
-    }
-    return out;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    final want = GraphData.query['select'];
-    if (want != null && want.isNotEmpty) _selected = want;
-  }
-
-  /// The claims that support one link: the `co_mentions` claim ids, plus a claim at
-  /// either end when that end is not the thing being shown as the link's far side.
-  List<Claim> _supports(GraphEdge e, String otherId) {
-    final out = <Claim>[];
-    for (final cid in e.claims) {
-      final c = widget.data.claimById(cid);
-      if (c != null) out.add(c);
-    }
-    for (final end in [e.from, e.to]) {
-      if (end == otherId) continue;
-      final c = widget.data.claimById(end);
-      if (c != null) out.add(c);
-    }
-    return out;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final things = _things;
-    final q = _q.toLowerCase();
-    final shown = [
-      for (final t in things)
-        if (q.isEmpty || t.label.toLowerCase().contains(q)) t
-    ];
-    // a `?select=` that names nothing falls back to "nothing selected", not a phantom
-    final selected = things.where((t) => t.id == _selected).firstOrNull;
-    final links =
-        selected == null ? const <String, List<GraphEdge>>{} : widget.data.linksFrom(selected.id);
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(width: 230, child: _sidebar(shown, selected)),
-        Container(width: 1, color: T.line),
-        Expanded(
-          child: Column(children: [
-            LensBar(
-              title: 'Involves',
-              count: selected == null
-                  ? '${things.length} ${things.length == 1 ? 'thing' : 'things'}'
-                  : '${links.values.fold<int>(0, (a, l) => a + l.length)} links',
-              onBack: selected == null ? null : () => setState(() => _selected = null),
-            ),
-            Expanded(child: _body(selected, links)),
-          ]),
-        ),
-      ],
-    );
-  }
-
-  Widget _sidebar(List<_Thing> shown, _Thing? selected) {
-    return Container(
-      color: T.card,
-      padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            onChanged: (v) => setState(() => _q = v),
-            style: ts(12.5, color: T.ink),
-            cursorHeight: 14,
-            decoration: InputDecoration(
-              isDense: true,
-              filled: true,
-              fillColor: T.bg,
-              hintText: 'Filter',
-              hintStyle: ts(12.5, color: T.faint),
-              prefixIcon: const Icon(Icons.search_rounded, size: 14, color: T.faint),
-              prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 0),
-              contentPadding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.line2)),
-              enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.line2)),
-              focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: T.gold)),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(children: [
-            Text('THINGS', style: ts(10, weight: 600, color: T.faint, track: 0.7)),
-            const Spacer(),
-            Text('${shown.length}', style: ts(9.5, color: T.gold)),
-          ]),
-          const SizedBox(height: 6),
-          Expanded(
-            child: ListView.builder(
-              itemCount: shown.length,
-              itemBuilder: (_, i) {
-                final t = shown[i];
-                final on = t.id == selected?.id;
-                return InkWell(
-                  onTap: () => setState(() => _selected = t.id),
-                  borderRadius: BorderRadius.circular(5),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
-                    margin: const EdgeInsets.symmetric(vertical: 1),
-                    decoration: BoxDecoration(
-                      color: on ? T.surface : Colors.transparent,
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Text(t.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: ts(12, color: on ? T.ink : T.body, weight: on ? 500 : 400)),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _body(_Thing? selected, Map<String, List<GraphEdge>> links) {
-    if (selected == null) {
-      return Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.hub_outlined, size: 22, color: T.faint),
-          const SizedBox(height: 10),
-          Text('Pick a thing to see who and what is involved in it',
-              style: ts(13, color: T.muted)),
-          const SizedBox(height: 4),
-          Text('Every link below is read from the record — none are invented.',
-              style: ts(11.5, color: T.faint)),
-        ]),
-      );
-    }
-    if (links.isEmpty) {
-      // A graph with no lines is a true answer: one honest line, never a drawn edge.
-      return Center(
-        child:
-            Text('${selected.label} has no links in the record.', style: ts(13, color: T.muted)),
-      );
-    }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 48),
-      children: [
-        for (final entry in links.entries) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(children: [
-              Text(widget.data.relationLabel(entry.key).toUpperCase(),
-                  style: ts(9.5, weight: 600, color: T.faint, track: 0.8)),
-              const SizedBox(width: 8),
-              Text('${entry.value.length} ${entry.value.length == 1 ? 'link' : 'links'}',
-                  style: ts(9.5, color: T.faint)),
-            ]),
-          ),
-          for (final e in entry.value) _link(selected, e),
-          const SizedBox(height: 10),
-        ],
-      ],
-    );
-  }
-
-  Widget _link(_Thing selected, GraphEdge e) {
-    final otherId = e.other(selected.id)!;
-    final otherLabel = widget.data.labelFor(otherId) ?? otherId;
-    final supports = _supports(e, otherId);
-    final weight = e.weight > 1 ? '×${e.weight.toInt()}' : '';
-    String? provenance;
-    if (supports.isEmpty) {
-      final otherClaim = widget.data.claimById(otherId);
-      if (otherClaim != null) {
-        provenance = otherClaim.source.isEmpty ? null : lineRef(otherClaim.source);
-      } else if (e.source != null && e.source!.isNotEmpty) {
-        provenance = lineRef(e.source!);
-      }
-    }
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(
-        color: T.card,
-        border: Border.all(color: T.line),
-        borderRadius: BorderRadius.circular(T.rS),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(
-            child: Text(otherLabel,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: ts(12.5, weight: 600, color: T.ink)),
-          ),
-          if (weight.isNotEmpty) ...[
-            const SizedBox(width: 8),
-            Text(weight, style: ts(9.5, color: T.gold)),
-          ],
-          if (provenance != null) ...[
-            const SizedBox(width: 8),
-            Text(provenance, style: ts(9.5, color: T.faint)),
-          ],
-        ]),
-        for (final c in supports)
-          Padding(
-            padding: const EdgeInsets.only(top: 5),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 5, right: 7),
-                child: Container(width: 3, height: 3, color: T.gold),
-              ),
-              Expanded(child: Text(c.text, style: ts(11.5, color: T.body, height: 1.4))),
-              const SizedBox(width: 8),
-              if (c.source.isNotEmpty) Text(lineRef(c.source), style: ts(9, color: T.faint)),
-            ]),
-          ),
-      ]),
-    );
-  }
+      child: Text(label, style: ts(10, weight: on ? 600 : 400, color: on ? T.gold : T.muted)),
+    ),
+  );
 }
 
 /// The people as a cartography: a ring of nodes sized by how often the record names

@@ -80,9 +80,14 @@ String? _readSetupVersion(File file) {
   return null;
 }
 
-Map<String, dynamic> readSettings() {
+/// The saved answers, or nothing when there is no readable settings file.
+///
+/// [settingsFile] exists so a caller — and a test — can read the answers that
+/// belong to one wizard run without touching the file this machine is using.
+Map<String, dynamic> readSettings({String? settingsFile}) {
   try {
-    return jsonDecode(File(settingsPath()).readAsStringSync()) as Map<String, dynamic>;
+    return jsonDecode(File(settingsFile ?? settingsPath()).readAsStringSync())
+        as Map<String, dynamic>;
   } catch (_) {
     return <String, dynamic>{};
   }

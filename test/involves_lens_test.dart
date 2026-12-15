@@ -4,6 +4,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pistisai_mindmap/main.dart';
+import 'package:pistisai_mindmap/src/decisions.dart';
+
+// A no-op decision store for tests that don't exercise the persistence path.
+// The widgets in this file render without anyone ever tapping Confirm or Reject.
+Future<DecisionWrite> _noDecision(Decision d) async => const DecisionSaved();
 
 // The involvement lens is a projection over nodes + edges, never a second
 // serialised copy. These tests pin three things: the grouping logic (a thing with
@@ -108,12 +113,13 @@ GraphData involvesFixture() {
 
 void main() {
   test(
-    'the deep link ?view=involves&select=<id> opens the involvement lens',
+    'the deep link opens the right lens, never an involvement view',
     () {
-      expect(
-        tabFromQuery({'view': 'involves', 'select': 'lease-mill-street'}),
-        4,
-      );
+      // The involvement view is folded into Map and People; the URL no
+      // longer names a tab. Anything that is not Map, People or Budget
+      // returns null so the shell falls back to its default.
+      expect(tabFromQuery({'view': 'involves'}), isNull);
+      expect(tabFromQuery({'view': 'involvement'}), isNull);
       expect(
         tabFromQuery({'view': 'graph'}),
         isNull,
@@ -121,10 +127,115 @@ void main() {
       );
       expect(tabFromQuery({'tab': 'budget'}), 2);
       expect(tabFromQuery({'tab': 'people'}), 1);
-      expect(tabFromQuery({'tab': 'untyped'}), 3);
+      expect(tabFromQuery({'tab': 'untyped'}), isNull,
+          reason: 'Untyped folded into Map; the URL no longer names a tab');
+      expect(tabFromQuery({'tab': 'map'}), isNull,
+          reason: 'Map is the default; it never needs to be named');
       expect(tabFromQuery({}), isNull);
     },
   );
+
+  test('involvementRows projects every edge out of a node as a (label, how) row', () {
+    final data = involvesFixture();
+    // edges out of 'lease-mill-street': one with a source, one to the section,
+    // one to a person with no source
+    final rows = involvementRows(data, 'lease-mill-street');
+    final pairs = {for (final r in rows) '${r.$1}|${r.$2}'};
+    expect(pairs, contains('Workshop Van|evidenced_by · weight 2.0 · ·46'),
+        reason: 'the far side label and the edge kind, weight and line reference');
+    expect(pairs, contains('Lease|part_of · weight 1.0 · ·48'),
+        reason: 'the section label comes through labelFor');
+    expect(pairs, contains('Yves Bergeron|co_mentions · weight 1.0'),
+        reason: 'a no-source edge omits the line-ref, not the kind or weight');
+    expect(rows.length, 3, reason: 'one row per edge in linksFrom, never invented');
+  });
+
+  test('involvementRows is empty for a node with no edges', () {
+    expect(involvementRows(involvesFixture(), 'isolated'), isEmpty);
+  });
+
+  testWidgets('SectionPage renders the INVOLVES block for entities in that section',
+      (tester) async {
+    final data = involvesFixture();
+    // section '0' ('0. Lease') is the one the fixture's entities all sit in;
+    // pass it through to the page directly and confirm the block renders.
+    final section = data.sections.firstWhere((s) => s.n == '0');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SectionPage(
+            section: section,
+            data: data,
+            onBack: () {},
+            onOpenSource: (_) {},
+            onDecision: _noDecision,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('INVOLVES'), findsOneWidget,
+        reason: 'a section that has entities shows the INVOLVES block');
+    expect(find.text('Lease Mill Street'), findsWidgets,
+        reason: 'the entity label appears in the entity card and in its relations');
+    expect(find.text('Workshop Van'), findsWidgets,
+        reason: 'a related entity shows as a label and in its involvement row');
+  });
+
+  testWidgets('SectionPage offers Confirm and Reject inline for proposed entities',
+      (tester) async {
+    final data = GraphData(
+      '2026-12-08T17:19:00-05:00',
+      'fixture',
+      const {},
+      [
+        SectionData('0', '0. Lease',
+            [Claim('a claim', 'demo-record.md:1', 0)], const [],
+            lens: 'map', kind: 'obligation'),
+      ],
+      const [],
+      1,
+      entities: [
+        // proposed entity — the wizard lets the owner Confirm or Reject from
+        // the page itself, so the proposal queue does not become a separate
+        // trip.
+        EntityNode('proposed-asset', '', 'Workshop Van', null,
+            'personal', 's0', 'proposed'),
+      ],
+    );
+    final section = data.sections.first;
+    Decision? decided;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SectionPage(
+            section: section,
+            data: data,
+            onBack: () {},
+            onOpenSource: (_) {},
+            onDecision: (d) async {
+              decided = d;
+              return const DecisionSaved();
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm'), findsOneWidget,
+        reason: 'a proposed entity gets a Confirm button on its own row');
+    expect(find.text('Reject'), findsOneWidget,
+        reason: 'a proposed entity gets a Reject button on its own row');
+
+    await tester.tap(find.text('Confirm').first);
+    await tester.pumpAndSettle();
+    expect(decided, isNotNull,
+        reason: 'tapping Confirm dispatches the decision callback');
+    expect(decided!.id, 'proposed-asset');
+    expect(decided!.decision, 'confirmed');
+  });
 
   test('a thing with two relation types groups its links under each', () {
     final g = GraphData(
@@ -170,58 +281,6 @@ void main() {
       reason:
           'involvement must be computed from nodes + edges; a serialised '
           '`involvement`/`involves` key would be a second source of truth',
-    );
-  });
-
-  testWidgets('selecting a thing shows its links grouped by relation', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: InvolvesLens(data: involvesFixture(), profile: 'personal'),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Lease Mill Street'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('EVIDENCED BY'), findsOneWidget);
-    expect(find.text('PART OF'), findsOneWidget);
-    expect(find.text('MENTIONED WITH'), findsOneWidget);
-    expect(
-      find.text('×2'),
-      findsOneWidget,
-      reason: 'the weight of the evidenced_by link',
-    );
-    expect(
-      find.text('the lease runs to 2027-03-31'),
-      findsOneWidget,
-      reason: 'the claim that supports the co_mentions link',
-    );
-    expect(find.text('Workshop Van'), findsWidgets);
-  });
-
-  testWidgets('a thing with no links says so in one honest line', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: InvolvesLens(data: involvesFixture(), profile: 'personal'),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Isolated Place'));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.text('Isolated Place has no links in the record.'),
-      findsOneWidget,
     );
   });
 }

@@ -170,13 +170,18 @@ and writes them into `graph.json` as `kind_confidence: "proposed"`. Nothing is a
 explicit run (`mindmap-graph.py --propose`) produces the same list on demand, so a person can ask
 "what does this record leave untyped" without rebuilding. Only an accepted proposal becomes
 `confirmed`; a rejected one is remembered and never re-proposed, matching the human-rejection
-rule used for memory. Views ignore proposals except one: an **Untyped** review that lists them.
-Bounded by design: the map stays honest, and the queue never becomes a second inbox.
+rule used for memory. Views ignore proposals; the confirmation is inline, not a tab: the
+`proposed` badge and its evidence line ride on the node itself, and `NodeInspector` (on the 3D
+graph) and the section/person card carry the confirm/reject action. There is no **Untyped**
+review screen — an unconfirmed type is visible on the thing it belongs to, which is the only
+place the owner would look for it. Bounded by design: the map stays honest, and the queue never
+becomes a second inbox.
 
 **Phase-list deltas:** phase 1 gains entity markers (`entity:`, `type:` on a heading) and the
 `role` field on assets; phase 2's six-type legend keeps `asset` as one entry whether the node is
 a van or a lease, with the role shown in the inspector rather than by a seventh colour;
-phase 3's involvement lens queries relations rather than reading a prebuilt structure.
+phase 3's involvement answer queries relations rather than reading a prebuilt structure, and is
+rendered in `NodeInspector` rather than as a tab.
 
 ## Phases
 
@@ -229,24 +234,27 @@ phase 3's involvement lens queries relations rather than reading a prebuilt stru
 - `lib/main.dart`: `CartoNode.kind` = semantic type id, add `CartoNode.confidence`; show a
   `stated`/`proposed`/`confirmed` badge (and `untyped`) in `_NodeInspector` and the hover card.
 - Unify the Cards|Graph switch: extract `viewChips` into one `ViewSwitcher` component and put
-  it in the **same LensBar slot** for Map, People, and the new Involvement lens.
+  it in the **same LensBar slot** for Map and People. The involvement answer has no switcher of
+  its own — it is a section of `NodeInspector`.
 - **Failing tests** (`test/`): (a) a view with six distinct entity types shows exactly six
   legend entries and six distinct shapes; (b) seven distinct types → six + a labelled `other`;
   (c) `lookType('organisation').shape == diamond` and ≠ `lookType('person').shape` — shape is
   the registry's, not hard-coded; (d) colour and shape are never the only channel: for each
   visible type the label string appears in the legend or inspector; (e) a `proposed` node
   renders the `proposed` badge, a `null`-kind node renders `untyped`, never a guessed colour;
-  (f) the `ViewSwitcher` widget is found at the same screen role across the three lenses
+  (f) the `ViewSwitcher` widget is found at the same screen role in Map and People, and
+  `NodeInspector` is the one place the involvement answer and the confirm/reject action live
   (drives the owner's "why is it in a different place" fix).
 
-### Phase 3 — Involvement lens (the "who and what" question) + honest relations
+### Phase 3 — Involvement inline (the "who and what" question) + honest relations
 
-- New tab `?tab=involvement` (projection, not a second data copy): given `subject`, draw every
-  entity one hop away through **all** edge types, nodes coloured/shaped by `kind`, lines styled
-  by `relation_types[].style` / `cooccurrence.style`, sized by count, click-to-expand reusing
-  `_NodeInspector`. This is the direct answer to "who and what is involved in this thing", and
-  it is computed in the renderer from `nodes[]` + `edges[]` — **no new builder structure** (a
-  builder-emitted copy would be a third source of truth).
+- Inside `NodeInspector` (projection, not a second data copy and not a tab): given the selected
+  `subject`, draw every entity one hop away through **all** edge types, nodes coloured/shaped by
+  `kind`, lines styled by `relation_types[].style` / `cooccurrence.style`, sized by count,
+  click-to-expand reusing the same inspector. This is the direct answer to "who and what is
+  involved in this thing", and it is computed in the renderer from `nodes[]` + `edges[]` — **no
+  new builder structure** (a builder-emitted copy would be a third source of truth). The cards
+  show the same list on the section/person card, so the answer is where the thing is.
 - Emit typed relations from `relates:` markers and accepted proposals; `owes`/`paid_by`/etc.
   carry `confidence: stated|confirmed` and a required `source`.
 - **Failing tests**: (a) `<!-- relates: owes §4 -->` yields exactly one `owes` edge
@@ -254,7 +262,8 @@ phase 3's involvement lens queries relations rather than reading a prebuilt stru
   demo subject lists the same members as a manual traversal of `nodes`+`edges` (no missing,
   no phantom); (c) a relation edge hand-edited to `confidence: "inferred"` is rejected by the
   builder; (d) `co_mentions` edges are drawn dashed while `stated` relations are solid, and an
-  inspector row shows the relation label (`owes`) plus its source line.
+  inspector row shows the relation label (`owes`) plus its source line; (e) no route/tab named
+  `untyped` or `involves` exists — the two questions are reachable only by selecting a node or card.
 
 ### Phase 4 — Hardening, schema guard, provenance of the derived artifact
 
@@ -288,7 +297,7 @@ phase 3's involvement lens queries relations rather than reading a prebuilt stru
 | `lookType()` shape from registry | `test/` Dart | yes | `cartoKindColor` hard-coded |
 | confidence badge + `untyped` | `test/` Dart | yes | no badge |
 | `ViewSwitcher` single placement | `test/` Dart | yes | two placements today |
-| involvement = manual traversal | `test/` Dart | yes | no lens |
+| involvement = manual traversal | `test/` Dart | yes | no inspector projection |
 | sample build has zero unknown kinds | `tool/test_builder.py` | yes | no kinds at all |
 
 ## Traps (the short list; full one-liners in the response `risks` field)
@@ -305,6 +314,6 @@ phase 3's involvement lens queries relations rather than reading a prebuilt stru
    than six *visible* types and the renderer collapses the surplus, distinct types silently
    merge into `other` and the map lies.
 
-Everything else — the labels, the confidence badge, the involvement lens — follows from these
-five; if any one of the five is skipped, "no silent inference" (decisions #2/#4) has a hole in
-it.
+Everything else — the labels, the confidence badge, the inline involvement answer — follows from
+these five; if any one of the five is skipped, "no silent inference" (decisions #2/#4) has a hole
+in it.

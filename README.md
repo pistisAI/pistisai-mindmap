@@ -18,6 +18,11 @@ binds you legally, money, work, health, what the agent can actually see, where y
 open, and what is still unknown. Type in the filter to narrow it; click a card to read the
 whole section.
 
+The app has three tabs — **Map · People · Budget**. Everything else is answered where you are
+already looking: clicking a node or a card opens the inspector, which holds what the record says
+about it, what it is tied to ("who and what is involved"), and any proposed-but-unconfirmed
+type with its evidence line. There is no separate queue to visit and no extra screen to switch to.
+
 ![The map](docs/map.png)
 
 The same sections as a graph — nodes sized by how many claims they hold, joined where two
@@ -138,8 +143,10 @@ Two ways a thing gets its kind, and the map never confuses them:
 - **Stated** — the record says so: `<!-- entity: lease-mill-street kind=obligation -->` under a
   bullet, or `<!-- type: money -->` under a heading, which makes the whole section an entity.
 - **Proposed** — the builder noticed a `**Name** — role` bullet and suggests a kind, with the
-  line it read. Proposed things draw with a dashed outline and a badge, and only the **Untyped**
-  review lists them. Nothing is ever silently typed.
+  line it read. Proposed things draw with a dashed outline and a badge, and the badge is where
+  you confirm or reject them: open the node or the card and the evidence line and the action are
+  in the inspector beside it. Nothing is ever silently typed, and there is no separate review tab
+  to check — an unconfirmed type is visible on the thing it belongs to.
 
 A kind that is not in the resolved vocabulary **fails the build** and names the kind and the file.
 That is deliberate: a grey fallback would quietly reinterpret something you declared.
@@ -159,8 +166,8 @@ What is built, not planned:
 |---|---|---|
 | 1. Vocabulary that resolves (install default, record override, hash recorded) | built | `fafaa45` |
 | 2. Typed entities with provenance — stated by marker, proposed with evidence | built | `652e108` |
-| 3. Renderer reads kinds from the vocabulary, dashed proposals, Untyped review | built | `652e108` |
-| 4. The involvement lens — who and what is involved in a thing | built | `b58af57` |
+| 3. Renderer reads kinds from the vocabulary, dashed proposals, inline confirmation | built | `652e108` |
+| 4. Involvement inline — who and what is involved, in the node inspector | built | `b58af57` |
 | 5. Hardening — schema version, `people[]` deleted, persons are entities | built | `dc92e02`, `d0d5244` |
 
 Still open as issues: screenshots generated in CI, the Windows installer, and this README's own

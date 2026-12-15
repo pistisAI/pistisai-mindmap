@@ -34,7 +34,7 @@ class SetupResult {
 
 bool setupNeeded([String? settingsFile]) => false;
 
-Map<String, dynamic> readSettings() => const {};
+Map<String, dynamic> readSettings({String? settingsFile}) => const {};
 
 SetupPlan defaultPlan() => const SetupPlan(
       recordDir: '',

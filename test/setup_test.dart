@@ -40,6 +40,33 @@ void main() {
         reason: 'set up for the running build: do not ask again');
   });
 
+  test('an older setup version reopens the wizard and keeps the saved choices', () {
+    // A new build ships a feature this map was never set up for (money, a new
+    // record section). The version is the only trace that the questions changed,
+    // so a mismatch means ask again — from the answers already given, not from
+    // an empty form.
+    File(settings)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(jsonEncode({
+        'setupVersion': '1.0.0',
+        'record': '/old/record',
+        'harness': '/old/harness',
+        'bank': 'on',
+      }));
+
+    expect(appVersion, isNot('1.0.0'), reason: 'the fixture must be an older build');
+    expect(setupNeeded(settings), isTrue,
+        reason: 'a feature shipped since 1.0.0 was never an answered question');
+
+    final kept = readSettings(settingsFile: settings);
+    expect(kept['record'], '/old/record',
+        reason: 'reopening setup must not forget where the record lives');
+    expect(kept['harness'], '/old/harness',
+        reason: 'reopening setup must not forget which harness was chosen');
+    expect(kept['bank'], 'on',
+        reason: 'a grant already given survives a version bump');
+  });
+
   test('setup installs the skill and builders, creates the record dir, writes settings',
       () async {
     final harness = Directory('${tmp.path}/harness')..createSync(recursive: true);
