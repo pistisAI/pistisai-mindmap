@@ -113,4 +113,51 @@ void main() {
     expect(headRes.contentLength, greaterThan(0));
     expect(await headRes.transform(utf8.decoder).join(), isEmpty);
   });
+
+  test('never serves the record files, even when a copy sits in the web root', () async {
+    final web = Directory.systemTemp.createTempSync('mm-web');
+    final data = Directory.systemTemp.createTempSync('mm-data');
+    addTearDown(() {
+      web.deleteSync(recursive: true);
+      data.deleteSync(recursive: true);
+    });
+    File('${web.path}/index.html').writeAsStringSync('<base href="/">');
+    File('${web.path}/record.md').writeAsStringSync('a copy in the bundle');
+    File('${web.path}/budget-tx.json').writeAsStringSync('[]');
+    File('${data.path}/record.md').writeAsStringSync('the record');
+    File('${data.path}/budget-tx.json').writeAsStringSync('[]');
+    File('${data.path}/graph.json').writeAsStringSync('{"generated":"2026-01-01T00:00:00Z"}');
+
+    final server = LocalWebServer();
+    await server.start(port: 0, webRoot: web, dataDir: data);
+    addTearDown(server.stop);
+    final base = 'http://127.0.0.1:${server.port}/s/${server.token}';
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+
+    Future<int> status(String path) async {
+      final req = await client.getUrl(Uri.parse('$base/$path'));
+      final res = await req.close();
+      await res.drain<void>();
+      return res.statusCode;
+    }
+
+    expect(await status('record.md'), 404, reason: 'the record is never a bundle asset');
+    expect(await status('budget-tx.json'), 404, reason: 'the ledger is never a bundle asset');
+    expect(await status('graph.json'), 200);
+    expect(await status(''), 200);
+  });
+
+  test('refuses to serve the record folder as the web root', () async {
+    final dir = Directory.systemTemp.createTempSync('mm-same');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/index.html').writeAsStringSync('<base href="/">');
+    File('${dir.path}/record.md').writeAsStringSync('the record');
+
+    final server = LocalWebServer();
+    await expectLater(
+      server.start(port: 0, webRoot: dir, dataDir: dir),
+      throwsStateError,
+    );
+  });
 }

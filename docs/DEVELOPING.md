@@ -15,8 +15,14 @@ flutter analyze
 The web build that the host serves:
 
 ```bash
-flutter build web --release --base-href /mindmap/
+flutter build web --release --base-href /
+dart run tool/serve_web.dart --web build/web --data ~/.hermes/share/map
 ```
+
+Never point a static file server at the record folder. The app's Dart server answers the bundle
+from `--web` and, from `--data`, only `graph.json`, `sources.json` and `app-version.json`;
+`record.md` and `budget-tx.json` are 404 on every path. The web root and the record folder are
+never the same directory — `LocalWebServer.start` refuses that.
 
 ## Demo mode
 
