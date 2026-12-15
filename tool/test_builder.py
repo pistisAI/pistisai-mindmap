@@ -6,6 +6,7 @@ No real record is read, and nothing is written outside a temp directory.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,9 @@ class BuilderTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         with open(os.path.join(self.dir, "graph.json"), encoding="utf-8") as fh:
             self.g = json.load(fh)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
 
     def person(self, name):
         # Persons are ordinary entity nodes; the second serialisation in
