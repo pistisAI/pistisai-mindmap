@@ -1,7 +1,7 @@
 ---
 name: pistisai-mindmap
 description: "Use when building a live map of a person or business."
-version: 0.3.1
+version: 0.4.0
 author: PistisAI
 license: MIT
 metadata:
@@ -167,6 +167,28 @@ Rules that keep money honest:
   cannot read says so instead of pretending the folder is empty.
 - A record with **no** `schema` key is a legacy record and loads. A schema that is present and
   unknown is refused by name — that is a claim this build cannot honour.
+
+## First run — the conversation, not an empty map
+
+Setup ends with a message the owner sends the agent. When that message arrives the agent does
+not wait to be asked for data, and does not build first:
+
+1. **Read what you already hold about the owner** — memory, notes, mail, bank ledger — and draft
+   the first version of the map from it.
+2. **Draft in the record's shape**: the person, the people around them, what binds them (legal,
+   money, work, health), what the agent can see, and what is still **unknown**.
+3. **Every line carries its source and date.** Anything that came from memory alone, or was
+   inferred, is `proposed` — never `stated`. The owner's confirmation is what makes it stated.
+4. **Ask one thing at a time**: what is wrong, what is missing, what should not be there. Wait for
+   the answer before the next question.
+5. **Write answers back into the record**, then build:
+   `python3 <harness>/scripts/mindmap-graph.py --md <recordDir>/record.md`.
+6. **Say what money is.** If the owner turned money off, draw no money and do not ask for bank
+   access; if on, read the ledger and state the date of its last row.
+7. **Do not invent**: no figure without a source, no date parsed from prose, a missing value blank.
+
+A first draft an owner can read in two minutes and correct is the goal; a complete-looking map
+built from guesses is the failure this whole skill exists to prevent.
 
 ## Commands
 

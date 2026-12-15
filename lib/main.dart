@@ -13,6 +13,7 @@ import 'src/build_info.dart';
 import 'src/cartography_3d.dart';
 import 'src/type_registry.dart';
 import 'src/setup/setup.dart';
+import 'src/setup/setup_prompt.dart';
 import 'src/url.dart';
 
 // ── tokens ────────────────────────────────────────────────────────────────────
@@ -2405,6 +2406,7 @@ class _SetupWizardState extends State<SetupWizard> {
   late bool _lan = _defaults.serveLan;
   bool _busy = false;
   String? _error;
+  String? _prompt;
 
   @override
   void dispose() {
@@ -2428,7 +2430,16 @@ class _SetupWizardState extends State<SetupWizard> {
     ));
     if (!mounted) return;
     if (result.ok) {
-      widget.onDone(_record.text.trim());
+      // The last step is not "done": it is the message the person sends their
+      // agent, so setup ends in a conversation rather than an empty map.
+      setState(() {
+        _busy = false;
+        _prompt = setupPrompt(
+          recordDir: _record.text.trim(),
+          harnessDir: _harness.text.trim(),
+          money: _bank == 'on',
+        );
+      });
     } else {
       setState(() {
         _busy = false;
@@ -2437,8 +2448,71 @@ class _SetupWizardState extends State<SetupWizard> {
     }
   }
 
+  Widget _promptPage() {
+    final text = _prompt!;
+    return Scaffold(
+      backgroundColor: T.bg,
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('One more step — set up with your agent',
+                    style: ts(20, weight: 600, color: T.ink)),
+                const SizedBox(height: 8),
+                Text(
+                  'The map starts as a conversation, not an empty page. Send this to your '
+                  'agent: it already holds what it knows about you, drafts the first version, '
+                  'and asks you what is wrong before anything is drawn.',
+                  style: ts(12.5, color: T.muted, height: 1.5),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: T.card,
+                    border: Border.all(color: T.border),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: SelectableText(text,
+                      style: ts(12, color: T.ink, height: 1.5, mono: true)),
+                ),
+                const SizedBox(height: 16),
+                Row(children: [
+                  FilledButton(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: text));
+                      if (mounted) {
+                        setState(() => _error = 'Copied — paste it to your agent');
+                      }
+                    },
+                    child: Text('Copy the message', style: ts(12.5)),
+                  ),
+                  const SizedBox(width: 12),
+                  TextButton(
+                    onPressed: () => widget.onDone(_record.text.trim()),
+                    child: Text('Open the map', style: ts(12.5, color: T.gold)),
+                  ),
+                ]),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!, style: ts(12, color: T.muted)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_prompt != null) return _promptPage();
     return Scaffold(
       backgroundColor: T.bg,
       body: Center(
